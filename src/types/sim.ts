@@ -10,6 +10,10 @@ export type AircraftId = 'bush' | 'fighter' | 'alien';
 export type EngineState = 'off' | 'starting' | 'running' | 'shutting_down';
 export type ExplosionKind = 'standard' | 'incendiary' | 'sonic' | 'water';
 export type HangarPhase = 'idle' | 'opening' | 'taxiing' | 'parking' | 'closing' | 'stored';
+export type GameMode = 'free' | 'survivor';
+export type Difficulty = 'rookie' | 'veteran' | 'ace';
+export type SkinId = 'standard' | 'stealth' | 'crimson' | 'arctic' | 'usa' | 'uk' | 'japan' | 'nordic';
+export type MobileControlsMode = 'auto' | 'on' | 'off';
 
 export interface RunwayScreenMarker {
   id: string;
@@ -21,6 +25,33 @@ export interface RunwayScreenMarker {
   opacity: number;
   edgeAngleDeg: number;
   isNearest: boolean;
+}
+
+export interface CombatTargetMarker {
+  id: string;
+  label: string;
+  kind: 'building' | 'enemy';
+  hpPct: number;
+  xPct: number;
+  yPct: number;
+  onScreen: boolean;
+  distanceKm: number;
+  locked: boolean;
+  edgeAngleDeg: number;
+}
+
+export interface SquadCalloutMarker {
+  id: string;
+  callsign: string;
+  isAi: boolean;
+  aircraftId: AircraftId;
+  hpPct: number;
+  xPct: number;
+  yPct: number;
+  onScreen: boolean;
+  distanceKm: number;
+  edgeAngleDeg: number;
+  pingText: string | null;
 }
 
 export interface CrashEvent {
@@ -39,6 +70,41 @@ export interface BirdStrikeEvent {
   worldZ: number;
   damagePct: number;
   hullAfter: number;
+}
+
+export interface ProgressionState {
+  points: number;
+  totalEarned: number;
+  unlockedAircraft: AircraftId[];
+  unlockedSkins: SkinId[];
+  unlockedWeapons: string[];
+  bestSurvivorWave: number;
+  bestScore: number;
+  sandboxUnlockAll: boolean;
+}
+
+export interface CoopPeerSummary {
+  id: string;
+  callsign: string;
+  aircraftId: AircraftId;
+  skinId: SkinId;
+  isAi: boolean;
+  hull: number;
+}
+
+export interface CoopState {
+  mode: 'solo' | 'lan' | 'qr';
+  role: 'none' | 'host' | 'guest';
+  lanAvailable: boolean;
+  roomCode: string | null;
+  lanUrl: string | null;
+  connectedCount: number;
+  maxPartySize: number;
+  aiWingmenCount: number;
+  callsign: string;
+  peers: CoopPeerSummary[];
+  statusText: string;
+  error: string | null;
 }
 
 export interface QualityConfig {
@@ -115,6 +181,14 @@ export interface ControlInput {
 
 export interface SimSettings {
   aircraftId: AircraftId;
+  skinId: SkinId;
+  gameMode: GameMode;
+  difficulty: Difficulty;
+  aiWingmenCount: number;
+  selectedSecondaryWeapon: Record<AircraftId, string>;
+  mobileControls: MobileControlsMode;
+  tiltSteer: boolean;
+  callsign: string;
   quality: QualityPreset;
   timeOfDay: TimeOfDayPreset;
   sunCycle: boolean;
@@ -179,6 +253,21 @@ export interface FlightTelemetry {
   aircraftId: AircraftId;
   aircraftName: string;
   aircraftCallsign: string;
+  skinId: SkinId;
+  gameMode: GameMode;
+  difficulty: Difficulty;
+  wave: number;
+  waveEnemiesLeft: number;
+  score: number;
+  points: number;
+  primaryWeaponName: string;
+  secondaryWeaponName: string;
+  secondaryCooldownPct: number;
+  lockedTargetName: string | null;
+  targetMarkers: CombatTargetMarker[];
+  squadMarkers: SquadCalloutMarker[];
+  combatBanner: string | null;
+  incomingWarning: boolean;
   engineState: EngineState;
   engineSpoolPct: number;
   mach: number;
@@ -265,6 +354,7 @@ export interface AppVersionManifest {
 export interface UpdateState {
   currentVersion: string;
   latestVersion: string | null;
+  releaseNotesUrl: string | null;
   updateAvailable: boolean;
   checking: boolean;
   lastCheckedAt: number | null;
@@ -273,4 +363,6 @@ export interface UpdateState {
   installMode: UpdateInstallMode;
   deferredReason: string | null;
   waitingWorker: boolean;
+  canInstallPwa: boolean;
+  isStandalonePwa: boolean;
 }

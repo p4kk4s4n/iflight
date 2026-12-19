@@ -1,38 +1,76 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Engine } from './core/Engine';
-import { UpdateManager } from './core/UpdateManager';
+import { ProgressionManager } from './core/ProgressionManager';
+import { APP_VERSION, UpdateManager } from './core/UpdateManager';
 import { FlightHUD, applyHorizonFrame, type HorizonDomRefs } from './hud/FlightHUD';
 import { LandingReport } from './hud/LandingReport';
 import { SettingsBar } from './hud/SettingsBar';
+import { MobileControls } from './hud/MobileControls';
+import { PilotLoginModal } from './hud/PilotLoginModal';
+import { CoopLobby } from './hud/CoopLobby';
 import { AIRCRAFT_ORDER, AIRCRAFT_PROFILES } from './aircraft/AircraftProfiles';
+import { MAX_PARTY_SIZE } from './net/CoopProtocol';
 import { DEFAULT_SEED } from './world/Airfields';
 import type {
   AircraftId,
+  CoopState,
   FlightTelemetry,
+  ProgressionState,
   SimSettings,
+  SkinId,
   SpawnPreset,
   UpdateInstallMode,
   UpdateState,
 } from './types/sim';
 
-const INITIAL_SETTINGS: SimSettings = {
-  aircraftId: 'bush',
-  quality: 'high',
-  timeOfDay: 'dawn',
-  sunCycle: false,
-  windLevel: 'breeze',
-  seed: DEFAULT_SEED,
-  invertPitch: false,
-  autoRudder: true,
-  mouseYoke: false,
-  muted: false,
-  hudVisible: true,
-};
+const CALLSIGN_STORAGE_KEY = 'aetherwing.callsign';
+
+function loadSavedCallsign(): { callsign: string; needsPrompt: boolean } {
+  try {
+    const saved = localStorage.getItem(CALLSIGN_STORAGE_KEY);
+    if (saved && saved.trim().length > 0) {
+      return { callsign: saved.trim().toUpperCase().slice(0, 14), needsPrompt: false };
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return { callsign: 'PILOT-1', needsPrompt: true };
+}
+
+function createInitialSettings(callsign: string): SimSettings {
+  return {
+    aircraftId: 'bush',
+    skinId: 'standard',
+    gameMode: 'free',
+    difficulty: 'veteran',
+    aiWingmenCount: 0,
+    selectedSecondaryWeapon: {
+      bush: 'bush_rockets',
+      fighter: 'fighter_aim9',
+      alien: 'alien_beam',
+    },
+    mobileControls: 'auto',
+    tiltSteer: false,
+    callsign,
+    quality: 'high',
+    timeOfDay: 'dawn',
+    sunCycle: false,
+    windLevel: 'breeze',
+    seed: DEFAULT_SEED,
+    invertPitch: false,
+    autoRudder: true,
+    mouseYoke: false,
+    muted: false,
+    hudVisible: true,
+  };
+}
 
 export function App() {
+  const initialIdentity = useRef(loadSavedCallsign());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<Engine | null>(null);
   const updaterRef = useRef<UpdateManager | null>(null);
+  const progressionRef = useRef<ProgressionManager>(new ProgressionManager(true));
 
   const ladderGroupRef = useRef<SVGGElement | null>(null);
   const rollRingGroupRef = useRef<SVGGElement | null>(null);
@@ -47,12 +85,34 @@ export function App() {
     cloudMistVeil: cloudMistVeilRef,
   });
 
-  const [settings, setSettings] = useState<SimSettings>(INITIAL_SETTINGS);
+  const [settings, setSettings] = useState<SimSettings>(() =>
+    createInitialSettings(initialIdentity.current.callsign)
+  );
+  const [loginOpen, setLoginOpen] = useState<boolean>(initialIdentity.current.needsPrompt);
+  const [coopOpen, setCoopOpen] = useState<boolean>(false);
   const [telemetry, setTelemetry] = useState<FlightTelemetry | null>(null);
+  const [progression, setProgression] = useState<ProgressionState>(() =>
+    progressionRef.current.getState()
+  );
+  const [coopState, setCoopState] = useState<CoopState>({
+    mode: 'solo',
+    role: 'none',
+    lanAvailable: false,
+    roomCode: null,
+    lanUrl: null,
+    connectedCount: 1,
+    maxPartySize: MAX_PARTY_SIZE,
+    aiWingmenCount: 0,
+    callsign: initialIdentity.current.callsign,
+    peers: [],
+    statusText: 'Solo flight',
+    error: null,
+  });
   const [webglError, setWebglError] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState>({
-    currentVersion: '1.1.0',
-    latestVersion: '1.1.0',
+    currentVersion: APP_VERSION,
+    latestVersion: APP_VERSION,
+    releaseNotesUrl: 'https://github.com/p4kk4s4n/iflight/releases',
     updateAvailable: false,
     checking: false,
     lastCheckedAt: null,
@@ -61,15 +121,23 @@ export function App() {
     installMode: 'idle',
     deferredReason: null,
     waitingWorker: false,
+    canInstallPwa: false,
+    isStandalonePwa: false,
   });
+
+  useEffect(() => {
+    const unsubProg = progressionRef.current.subscribe(setProgression);
+    return () => unsubProg();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const initial = createInitialSettings(initialIdentity.current.callsign);
     let engine: Engine;
     try {
-      engine = new Engine(canvas, INITIAL_SETTINGS, {
+      engine = new Engine(canvas, initial, progressionRef.current, {
         onTelemetry: (t) => setTelemetry(t),
         onHorizonFrame: (f) => applyHorizonFrame(horizonRefsRef.current, f),
         onSettingsChange: (patch) => {
@@ -82,17 +150,21 @@ export function App() {
       return;
     }
 
+    const unsubCoop = engine.coopManager.subscribe(setCoopState);
+
     const updater = new UpdateManager(() => {
       const hasActiveInput =
         document.activeElement instanceof HTMLInputElement ||
-        document.activeElement instanceof HTMLSelectElement;
+        document.activeElement instanceof HTMLSelectElement ||
+        document.activeElement instanceof HTMLTextAreaElement;
       return Boolean(engine.isActiveFlight() || hasActiveInput);
     });
     updaterRef.current = updater;
-    const unsub = updater.subscribe(setUpdateState);
+    const unsubUpdate = updater.subscribe(setUpdateState);
 
     return () => {
-      unsub();
+      unsubCoop();
+      unsubUpdate();
       updater.dispose();
       updaterRef.current = null;
       engine.dispose();
@@ -101,6 +173,13 @@ export function App() {
   }, []);
 
   const updateSettings = useCallback((patch: Partial<SimSettings>) => {
+    if (patch.callsign !== undefined) {
+      try {
+        localStorage.setItem(CALLSIGN_STORAGE_KEY, patch.callsign);
+      } catch {
+        // ignore
+      }
+    }
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       engineRef.current?.applySettings(next);
@@ -108,18 +187,49 @@ export function App() {
     });
   }, []);
 
+  const handleConfirmCallsign = useCallback(
+    (callsign: string) => {
+      try {
+        localStorage.setItem(CALLSIGN_STORAGE_KEY, callsign);
+      } catch {
+        // ignore
+      }
+      setLoginOpen(false);
+      updateSettings({ callsign });
+    },
+    [updateSettings]
+  );
+
   const handleSelectAircraft = useCallback((id: AircraftId) => {
     setSettings((prev) => ({ ...prev, aircraftId: id }));
     engineRef.current?.setAircraft(id);
   }, []);
 
   const handleCycleAircraft = useCallback(() => {
+    const pool = AIRCRAFT_ORDER.filter((id) => progressionRef.current.isAircraftUnlocked(id));
+    const usable = pool.length > 0 ? pool : ['bush' as AircraftId];
     setSettings((prev) => {
-      const idx = (AIRCRAFT_ORDER.indexOf(prev.aircraftId) + 1) % AIRCRAFT_ORDER.length;
-      const nextId = AIRCRAFT_ORDER[idx];
+      const idx = (usable.indexOf(prev.aircraftId) + 1) % usable.length;
+      const nextId = usable[idx];
       engineRef.current?.setAircraft(nextId);
       return { ...prev, aircraftId: nextId };
     });
+  }, []);
+
+  const handleUnlockAircraft = useCallback((id: AircraftId) => {
+    progressionRef.current.unlockAircraft(id);
+  }, []);
+
+  const handleUnlockSkin = useCallback((id: SkinId) => {
+    progressionRef.current.unlockSkin(id);
+  }, []);
+
+  const handleUnlockWeapon = useCallback((id: string) => {
+    progressionRef.current.unlockWeapon(id);
+  }, []);
+
+  const handleToggleSandbox = useCallback((enabled: boolean) => {
+    progressionRef.current.setSandboxUnlockAll(enabled);
   }, []);
 
   const handleSpawn = useCallback((preset: SpawnPreset) => {
@@ -145,6 +255,43 @@ export function App() {
     engineRef.current?.toggleGear();
   }, []);
 
+  const handleCycleFlaps = useCallback(() => {
+    engineRef.current?.cycleFlaps();
+  }, []);
+
+  const handleTouchInput = useCallback(
+    (patch: {
+      pitch?: number;
+      roll?: number;
+      rudder?: number;
+      throttle?: number;
+      firingPrimary?: boolean;
+      active?: boolean;
+    }) => {
+      engineRef.current?.setTouchInput(patch);
+    },
+    []
+  );
+
+  const handleFireSecondary = useCallback(() => {
+    engineRef.current?.fireSecondary();
+  }, []);
+
+  const handleCycleLock = useCallback(() => {
+    engineRef.current?.cycleTargetLock();
+  }, []);
+
+  const handlePingSquad = useCallback(() => {
+    engineRef.current?.pingSquad();
+  }, []);
+
+  const handleSetAiWingmen = useCallback(
+    (count: number) => {
+      updateSettings({ aiWingmenCount: count });
+    },
+    [updateSettings]
+  );
+
   const handleStoreInHangar = useCallback(() => {
     engineRef.current?.startHangarStorage();
   }, []);
@@ -165,6 +312,10 @@ export function App() {
     updaterRef.current?.installNow();
   }, []);
 
+  const handleInstallPwa = useCallback(() => {
+    void updaterRef.current?.promptInstallPwa();
+  }, []);
+
   const handleToggleAutoUpdate = useCallback((enabled: boolean) => {
     updaterRef.current?.setAutoUpdateEnabled(enabled);
   }, []);
@@ -176,7 +327,7 @@ export function App() {
   const activeProfile = AIRCRAFT_PROFILES[settings.aircraftId];
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950">
+    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 touch-none">
       <canvas ref={canvasRef} className="block w-full h-full cursor-crosshair" />
 
       {webglError && (
@@ -218,6 +369,22 @@ export function App() {
             onToggleGear={handleToggleGear}
           />
 
+          <MobileControls
+            mode={settings.mobileControls}
+            tiltSteer={settings.tiltSteer}
+            throttlePct={telemetry?.throttlePct ?? 0}
+            hasRetractableGear={telemetry?.hasRetractableGear ?? false}
+            gearTarget={telemetry?.gearTarget ?? 1}
+            secondaryCooldownPct={telemetry?.secondaryCooldownPct ?? 0}
+            onTouchInput={handleTouchInput}
+            onFireSecondary={handleFireSecondary}
+            onCycleLock={handleCycleLock}
+            onPingSquad={handlePingSquad}
+            onCycleFlaps={handleCycleFlaps}
+            onToggleGear={handleToggleGear}
+            onToggleEngine={handleToggleEngine}
+          />
+
           <LandingReport
             scorecard={telemetry?.scorecard ?? null}
             hangarPhase={telemetry?.hangarPhase ?? 'idle'}
@@ -235,16 +402,39 @@ export function App() {
             settings={settings}
             cameraMode={telemetry?.cameraMode ?? 'chase'}
             updateState={updateState}
+            progression={progression}
+            coopState={coopState}
             onUpdateSettings={updateSettings}
             onSpawn={handleSpawn}
             onCycleCamera={handleCycleCamera}
             onCycleTime={handleCycleTime}
             onCycleAircraft={handleCycleAircraft}
             onSelectAircraft={handleSelectAircraft}
+            onUnlockAircraft={handleUnlockAircraft}
+            onUnlockSkin={handleUnlockSkin}
+            onUnlockWeapon={handleUnlockWeapon}
+            onToggleSandbox={handleToggleSandbox}
+            onOpenCoop={() => setCoopOpen(true)}
             onCheckUpdate={handleCheckUpdate}
             onInstallUpdate={handleInstallUpdate}
+            onInstallPwa={handleInstallPwa}
             onToggleAutoUpdate={handleToggleAutoUpdate}
             onSetInstallMode={handleSetInstallMode}
+          />
+
+          <PilotLoginModal
+            open={loginOpen}
+            initialCallsign={settings.callsign}
+            onConfirm={handleConfirmCallsign}
+          />
+
+          <CoopLobby
+            open={coopOpen}
+            coopState={coopState}
+            coopManager={engineRef.current?.coopManager ?? null}
+            onClose={() => setCoopOpen(false)}
+            onUpdateCallsign={(cs) => updateSettings({ callsign: cs })}
+            onSetAiWingmen={handleSetAiWingmen}
           />
         </>
       )}

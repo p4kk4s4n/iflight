@@ -211,8 +211,111 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             ) : null;
           })}
 
+          {/* World-Projected Squad Member Callouts (Co-Op & AI Wingmen) */}
+          {telemetry.squadMarkers.map((s) => (
+            <div
+              key={s.id}
+              className="fixed -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5"
+              style={{ left: `${s.xPct}%`, top: `${s.yPct}%`, opacity: s.onScreen ? 0.88 : 0.65 }}
+            >
+              {s.pingText && (
+                <div className="px-1.5 py-0.5 rounded bg-cyan-500/80 text-slate-950 hud-mono text-[9px] font-black whitespace-nowrap shadow">
+                  {s.pingText}
+                </div>
+              )}
+              <div className="flex items-center gap-1">
+                {!s.onScreen && (
+                  <div
+                    className="w-0 h-0 border-y-[4px] border-y-transparent border-l-[7px] border-l-cyan-300"
+                    style={{ transform: `rotate(${s.edgeAngleDeg}deg)` }}
+                  />
+                )}
+                <div className={`px-1.5 py-0.5 rounded hud-mono text-[9px] whitespace-nowrap border backdrop-blur-sm ${
+                  s.isAi
+                    ? 'bg-emerald-950/55 border-emerald-400/50 text-emerald-100'
+                    : 'bg-cyan-950/60 border-cyan-300/65 text-cyan-100 font-bold'
+                }`}>
+                  {s.callsign} · {s.distanceKm.toFixed(1)}k · {Math.round(s.hpPct)}%
+                </div>
+              </div>
+            </div>
+          ))}
+
+          {/* World-Projected Combat Target Markers (Enemies & Destructible Buildings) */}
+          {telemetry.targetMarkers.map((t) => {
+            const isEnemy = t.kind === 'enemy';
+            const showOffscreen = !t.onScreen && (t.locked || (isEnemy && t.distanceKm < 6));
+            if (!t.onScreen && !showOffscreen) return null;
+            return (
+              <div
+                key={t.id}
+                className="fixed -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5"
+                style={{ left: `${t.xPct}%`, top: `${t.yPct}%`, opacity: t.locked ? 0.98 : isEnemy ? 0.85 : 0.7 }}
+              >
+                {t.onScreen ? (
+                  <>
+                    <div
+                      className={`relative flex items-center justify-center ${
+                        t.locked ? 'w-7 h-7' : 'w-3.5 h-3.5'
+                      }`}
+                    >
+                      <div
+                        className={`rotate-45 border-2 transition-all ${
+                          t.locked
+                            ? 'w-5 h-5 border-red-400 bg-red-500/20 shadow-[0_0_12px_rgba(248,113,113,0.9)]'
+                            : isEnemy
+                              ? 'w-2.5 h-2.5 border-red-400/90 bg-red-500/15'
+                              : 'w-2.5 h-2.5 border-amber-400/85 bg-amber-500/10'
+                        }`}
+                      />
+                    </div>
+                    <div className="w-10 h-1 rounded-full bg-slate-950/80 overflow-hidden border border-white/20">
+                      <div
+                        className={`h-full ${isEnemy ? 'bg-red-400' : 'bg-amber-400'}`}
+                        style={{ width: `${Math.max(0, Math.min(100, t.hpPct))}%` }}
+                      />
+                    </div>
+                    <span className={`hud-mono text-[8px] whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                      t.locked ? 'text-red-200 font-bold' : isEnemy ? 'text-red-200/85' : 'text-amber-100/85'
+                    }`}>
+                      {t.locked ? `[LOCK] ${t.label}` : t.label} · {t.distanceKm.toFixed(1)}k
+                    </span>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <div
+                      className={`w-0 h-0 border-y-[4px] border-y-transparent border-l-[8px] ${
+                        isEnemy ? 'border-l-red-400' : 'border-l-amber-400'
+                      }`}
+                      style={{ transform: `rotate(${t.edgeAngleDeg}deg)` }}
+                    />
+                    <span className="hud-mono text-[8px] text-red-200 whitespace-nowrap drop-shadow">
+                      {t.label} {t.distanceKm.toFixed(1)}k
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Top-Left Compact Mode / Survivor / Points Chip */}
+          <div className="absolute top-12 left-3 flex flex-wrap items-center gap-1.5 hud-mono text-[10px]">
+            <div className={`${theme.glass} px-2 py-0.5 rounded-lg flex items-center gap-1.5`}>
+              <span className="text-amber-300 font-bold">{telemetry.points.toLocaleString()} PTS</span>
+            </div>
+            {telemetry.gameMode === 'survivor' && (
+              <div className="px-2 py-0.5 rounded-lg bg-red-950/75 border border-red-400/55 text-red-100 flex items-center gap-2 font-bold">
+                <span>W{telemetry.wave}</span>
+                <span className="opacity-60">·</span>
+                <span>{telemetry.waveEnemiesLeft} HOSTILES</span>
+                <span className="opacity-60">·</span>
+                <span className="text-amber-300">{telemetry.score}</span>
+              </div>
+            )}
+          </div>
+
           {/* Top Compass Heading Tape + Airfield Distance Badges */}
-          <div className="absolute top-14 xl:top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1">
+          <div className="absolute top-14 2xl:top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1">
             <div className={`${theme.glass} relative h-12 w-[320px] sm:w-[380px] rounded-xl overflow-hidden`}>
               <div
                 className="absolute left-1/2 -translate-x-1/2 top-0 w-0.5 h-3.5 z-20"
@@ -492,7 +595,17 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
 
           {/* Alerts Stack */}
-          <div className="absolute top-32 xl:top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+          <div className="absolute top-32 2xl:top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+            {telemetry.incomingWarning && (
+              <div className="hud-alert-pulse px-4 py-1 rounded-lg bg-red-600/95 border border-red-200 text-white hud-mono text-xs font-black tracking-[0.2em] shadow-xl">
+                INCOMING FIRE
+              </div>
+            )}
+            {telemetry.combatBanner && (
+              <div className="px-3.5 py-1 rounded-lg bg-slate-950/85 border border-amber-300/70 text-amber-200 hud-mono text-xs font-bold tracking-wider shadow-lg">
+                {telemetry.combatBanner}
+              </div>
+            )}
             {telemetry.birdStrikeBanner && (
               <div className="hud-alert-pulse px-4 py-1 rounded-lg bg-orange-600/92 border border-orange-200 text-white hud-mono text-xs font-black tracking-widest shadow-xl">
                 {telemetry.birdStrikeBanner}
@@ -539,6 +652,33 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               <span>{telemetry.engineSpoolPct}%</span>
             </div>
           )}
+
+          {/* Bottom Weapon Readout Strip (above main systems bar) */}
+          <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 hidden sm:flex items-center gap-2 hud-mono text-[10px]">
+            <div className={`${theme.glass} px-2.5 py-0.5 rounded-lg flex items-center gap-1.5`}>
+              <span className="text-slate-400">PRI</span>
+              <span className="font-bold text-slate-100">{telemetry.primaryWeaponName}</span>
+              <span className="text-[9px] text-amber-300/90">[SPC]</span>
+            </div>
+            <div className={`${theme.glass} relative overflow-hidden px-2.5 py-0.5 rounded-lg flex items-center gap-1.5`}>
+              {telemetry.secondaryCooldownPct > 0 && (
+                <div
+                  className="absolute inset-y-0 left-0 bg-amber-400/20"
+                  style={{ width: `${100 - telemetry.secondaryCooldownPct}%` }}
+                />
+              )}
+              <span className="relative text-slate-400">SEC</span>
+              <span className="relative font-bold text-orange-200">{telemetry.secondaryWeaponName}</span>
+              <span className="relative text-[9px] text-amber-300/90">[X]</span>
+            </div>
+            <div className={`${theme.glass} px-2.5 py-0.5 rounded-lg flex items-center gap-1.5`}>
+              <span className="text-slate-400">LOCK</span>
+              <span className={telemetry.lockedTargetName ? 'text-red-300 font-bold' : 'text-slate-300'}>
+                {telemetry.lockedTargetName ?? 'NONE'}
+              </span>
+              <span className="text-[9px] text-cyan-300/90">[TAB]</span>
+            </div>
+          </div>
 
           {/* Bottom Systems Strip (Interactive Engine / Gear / Hull / Throttle / Flaps) */}
           <div className={`pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 ${theme.glass} rounded-xl px-3.5 py-1.5 flex items-center gap-3 text-[11px] hud-mono`}>
@@ -644,6 +784,9 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                   <span className="text-amber-300">Q / E</span><span>Rudder / Steer</span>
                   <span className="text-amber-300">Shift/Ctrl</span><span>Throttle (AB &gt; 80%)</span>
                   <span className="text-amber-300">F / B</span><span>Flaps / Wheel Brakes</span>
+                  <span className="text-amber-300">Space / X</span><span>Primary / Secondary Weapon</span>
+                  <span className="text-amber-300">Tab / 1-2</span><span>Target Lock / Swap Alt Weapon</span>
+                  <span className="text-amber-300">P</span><span>Ping Squad Target</span>
                   <span className="text-amber-300">C / T / M</span><span>Camera / Time / Mute</span>
                   <span className="text-amber-300">H / R</span><span>Hide HUD / Respawn</span>
                 </div>

@@ -1,9 +1,15 @@
 import type { AppVersionManifest, UpdateInstallMode, UpdateState } from '../types/sim';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '2.0.0';
 const STORAGE_KEY_AUTO = 'aetherwing.autoUpdateEnabled';
 const STORAGE_KEY_MODE = 'aetherwing.updateInstallMode';
-const CHECK_INTERVAL_MS = 20 * 60 * 1000; // 20 minutes
+const CHECK_INTERVAL_MS = 20 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 4000;
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 function parseSemVer(v: string): [number, number, number] | null {
   const cleaned = v.trim().replace(/^v/i, '').split('-')[0];
@@ -14,9 +20,6 @@ function parseSemVer(v: string): [number, number, number] | null {
   return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0];
 }
 
-/**
- * Pure SemVer comparator (strips leading 'v', compares major.minor.patch).
- */
 export function isNewerVersion(latest: string, current: string): boolean {
   const l = parseSemVer(latest);
   const c = parseSemVer(current);
@@ -39,11 +42,22 @@ export function shouldDeferAutoInstall(
   return { defer: false, reason: null };
 }
 
+async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export class UpdateManager {
   private state: UpdateState;
   private listeners = new Set<(s: UpdateState) => void>();
   private intervalId: number | null = null;
   private waitingSw: ServiceWorker | null = null;
+  private deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
   private readonly isActiveGuard: () => boolean;
   private disposed = false;
 
@@ -58,12 +72,19 @@ export class UpdateManager {
       const savedMode = localStorage.getItem(STORAGE_KEY_MODE);
       if (savedMode === 'idle' || savedMode === 'next-load') installMode = savedMode;
     } catch {
-      // Ignore storage access errors in restricted sandboxes
+      // ignore
     }
+
+    const isStandalone =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        Boolean((window.navigator as unknown as { standalone?: boolean }).standalone));
 
     this.state = {
       currentVersion: APP_VERSION,
       latestVersion: APP_VERSION,
+      releaseNotesUrl: 'https://github.com/p4kk4s4n/iflight/releases',
       updateAvailable: false,
       checking: false,
       lastCheckedAt: null,
@@ -72,9 +93,12 @@ export class UpdateManager {
       installMode,
       deferredReason: null,
       waitingWorker: false,
+      canInstallPwa: false,
+      isStandalonePwa: isStandalone,
     };
 
     this.initServiceWorkerHooks();
+    this.initPwaInstallHook();
     this.scheduleChecks();
   }
 
@@ -113,38 +137,69 @@ export class UpdateManager {
       // ignore
     }
     if (this.state.updateAvailable) {
-      const d = shouldDeferAutoInstall(mode, this.isActiveGuard());
-      this.state.deferredReason = d.reason;
+      this.state.deferredReason = shouldDeferAutoInstall(mode, this.isActiveGuard()).reason;
     }
     this.emit();
   }
 
+  private handleBeforeInstallPrompt = (ev: Event): void => {
+    ev.preventDefault();
+    this.deferredInstallPrompt = ev as BeforeInstallPromptEvent;
+    this.state.canInstallPwa = true;
+    this.emit();
+  };
+
+  private handleAppInstalled = (): void => {
+    this.deferredInstallPrompt = null;
+    this.state.canInstallPwa = false;
+    this.state.isStandalonePwa = true;
+    this.emit();
+  };
+
+  private initPwaInstallHook(): void {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('beforeinstallprompt', this.handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', this.handleAppInstalled);
+  }
+
+  public async promptInstallPwa(): Promise<boolean> {
+    if (!this.deferredInstallPrompt) return false;
+    await this.deferredInstallPrompt.prompt();
+    const choice = await this.deferredInstallPrompt.userChoice;
+    this.deferredInstallPrompt = null;
+    this.state.canInstallPwa = false;
+    if (choice.outcome === 'accepted') this.state.isStandalonePwa = true;
+    this.emit();
+    return choice.outcome === 'accepted';
+  }
+
   private initServiceWorkerHooks(): void {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-
-    navigator.serviceWorker.getRegistration().then((reg) => {
-      if (!reg || this.disposed) return;
-      if (reg.waiting) {
-        this.waitingSw = reg.waiting;
-        this.state.waitingWorker = true;
-        this.emit();
-      }
-      reg.addEventListener('updatefound', () => {
-        const installing = reg.installing;
-        if (!installing) return;
-        installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            this.waitingSw = installing;
-            this.state.waitingWorker = true;
-            this.emit();
-          }
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (!reg || this.disposed) return;
+        if (reg.waiting) {
+          this.waitingSw = reg.waiting;
+          this.state.waitingWorker = true;
+          this.emit();
+        }
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              this.waitingSw = installing;
+              this.state.waitingWorker = true;
+              this.emit();
+            }
+          });
         });
-      });
-    }).catch(() => undefined);
+      })
+      .catch(() => undefined);
   }
 
   private scheduleChecks(): void {
-    // Initial check deferred slightly so first WebGL2 render is unblocked
     window.setTimeout(() => {
       if (!this.disposed) void this.checkNow();
     }, 3500);
@@ -170,22 +225,41 @@ export class UpdateManager {
 
     try {
       let latest = APP_VERSION;
+      let releaseUrl = 'https://github.com/p4kk4s4n/iflight/releases';
+
+      // Prefer GitHub Releases API check (or fall back to local cache-busted version.json)
       try {
-        const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+        const res = await fetchWithTimeout(`./version.json?t=${Date.now()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const manifest = (await res.json()) as Partial<AppVersionManifest>;
         if (typeof manifest.version === 'string') latest = manifest.version;
       } catch {
-        // Fallback to GitHub Releases API when deployed manifest is unreachable
-        const ghRes = await fetch('https://api.github.com/repos/p4kk4s4n/iflight/releases/latest', {
-          cache: 'no-store',
-        });
+        const ghRes = await fetchWithTimeout('https://api.github.com/repos/p4kk4s4n/iflight/releases/latest');
         if (!ghRes.ok) throw new Error(`HTTP ${ghRes.status}`);
-        const rel = (await ghRes.json()) as { tag_name?: string };
+        const rel = (await ghRes.json()) as { tag_name?: string; html_url?: string };
         if (typeof rel.tag_name === 'string') latest = rel.tag_name.replace(/^v/i, '');
+        if (typeof rel.html_url === 'string') releaseUrl = rel.html_url;
+      }
+
+      // Also silently check GitHub Releases for newer tagged versions if online
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        try {
+          const ghRes = await fetchWithTimeout('https://api.github.com/repos/p4kk4s4n/iflight/releases/latest');
+          if (ghRes.ok) {
+            const rel = (await ghRes.json()) as { tag_name?: string; html_url?: string };
+            if (typeof rel.tag_name === 'string') {
+              const ghVer = rel.tag_name.replace(/^v/i, '');
+              if (isNewerVersion(ghVer, latest)) latest = ghVer;
+            }
+            if (typeof rel.html_url === 'string') releaseUrl = rel.html_url;
+          }
+        } catch {
+          // Offline / isolated Wi-Fi router — silently keep version.json result
+        }
       }
 
       this.state.latestVersion = latest;
+      this.state.releaseNotesUrl = releaseUrl;
       this.state.updateAvailable = isNewerVersion(latest, this.state.currentVersion);
       this.state.lastCheckedAt = Date.now();
 
@@ -200,7 +274,7 @@ export class UpdateManager {
         this.state.deferredReason = null;
       }
     } catch (err) {
-      this.state.error = err instanceof Error ? err.message : 'Unable to reach version manifest';
+      this.state.error = err instanceof Error ? err.message : 'Offline (no update server)';
     } finally {
       this.state.checking = false;
       this.emit();
@@ -210,12 +284,15 @@ export class UpdateManager {
   public installNow(): void {
     if (this.waitingSw) {
       this.waitingSw.postMessage({ type: 'SKIP_WAITING' });
-      navigator.serviceWorker?.addEventListener('controllerchange', () => {
-        window.location.reload();
-      }, { once: true });
+      navigator.serviceWorker?.addEventListener(
+        'controllerchange',
+        () => {
+          window.location.reload();
+        },
+        { once: true }
+      );
       return;
     }
-
     if (typeof caches !== 'undefined') {
       caches
         .keys()
@@ -236,6 +313,8 @@ export class UpdateManager {
       window.clearInterval(this.intervalId);
       this.intervalId = null;
     }
+    window.removeEventListener('beforeinstallprompt', this.handleBeforeInstallPrompt);
+    window.removeEventListener('appinstalled', this.handleAppInstalled);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.listeners.clear();
   }

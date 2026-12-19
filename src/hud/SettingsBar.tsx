@@ -1,10 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   QUALITY_CONFIGS,
   type AircraftId,
   type CameraMode,
+  type CoopState,
+  type Difficulty,
+  type GameMode,
+  type MobileControlsMode,
+  type ProgressionState,
   type QualityPreset,
   type SimSettings,
+  type SkinId,
   type SpawnPreset,
   type TimeOfDayPreset,
   type UpdateInstallMode,
@@ -12,20 +18,32 @@ import {
   type WindLevel,
 } from '../types/sim';
 import { AIRCRAFT_ORDER, AIRCRAFT_PROFILES } from '../aircraft/AircraftProfiles';
+import { SKIN_LIST } from '../aircraft/Skins';
+import { SECONDARY_WEAPONS } from '../combat/Weapons';
+import { AIRCRAFT_COSTS, SKIN_COSTS, WEAPON_COSTS } from '../core/ProgressionManager';
+import { MAX_PARTY_SIZE } from '../net/CoopProtocol';
 import { SEED_PRESETS } from '../world/Airfields';
 
 interface SettingsBarProps {
   settings: SimSettings;
   cameraMode: CameraMode;
   updateState: UpdateState;
+  progression: ProgressionState;
+  coopState: CoopState;
   onUpdateSettings: (patch: Partial<SimSettings>) => void;
   onSpawn: (preset: SpawnPreset) => void;
   onCycleCamera: () => void;
   onCycleTime: () => void;
   onCycleAircraft: () => void;
   onSelectAircraft: (id: AircraftId) => void;
+  onUnlockAircraft: (id: AircraftId) => void;
+  onUnlockSkin: (id: SkinId) => void;
+  onUnlockWeapon: (weaponId: string) => void;
+  onToggleSandbox: (enabled: boolean) => void;
+  onOpenCoop: () => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
+  onInstallPwa: () => void;
   onToggleAutoUpdate: (enabled: boolean) => void;
   onSetInstallMode: (mode: UpdateInstallMode) => void;
 }
@@ -41,19 +59,41 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
   settings,
   cameraMode,
   updateState,
+  progression,
+  coopState,
   onUpdateSettings,
   onSpawn,
   onCycleCamera,
   onCycleTime,
   onCycleAircraft,
   onSelectAircraft,
+  onUnlockAircraft,
+  onUnlockSkin,
+  onUnlockWeapon,
+  onToggleSandbox,
+  onOpenCoop,
   onCheckUpdate,
   onInstallUpdate,
+  onInstallPwa,
   onToggleAutoUpdate,
   onSetInstallMode,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [customSeed, setCustomSeed] = useState(String(settings.seed));
+  const [callsignDraft, setCallsignDraft] = useState(settings.callsign);
+
+  useEffect(() => {
+    setCallsignDraft(settings.callsign);
+  }, [settings.callsign]);
+
+  const isAircraftUnlocked = (id: AircraftId) =>
+    progression.sandboxUnlockAll || progression.unlockedAircraft.includes(id);
+  const isSkinUnlocked = (id: SkinId) =>
+    progression.sandboxUnlockAll || progression.unlockedSkins.includes(id);
+  const isWeaponUnlocked = (id: string) =>
+    progression.sandboxUnlockAll || progression.unlockedWeapons.includes(id);
+
+  const maxAi = Math.max(0, MAX_PARTY_SIZE - Math.max(1, coopState.connectedCount));
 
   const applyCustomSeed = () => {
     const parsed = Number.parseInt(customSeed, 10);
@@ -62,10 +102,21 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
     }
   };
 
+  const applyCallsign = () => {
+    const clean = callsignDraft.trim().toUpperCase().replace(/[^A-Z0-9\-_]/g, '').slice(0, 14) || 'PILOT-1';
+    setCallsignDraft(clean);
+    onUpdateSettings({ callsign: clean });
+  };
+
+  const isIosSafari =
+    typeof navigator !== 'undefined' &&
+    /iPad|iPhone|iPod/.test(navigator.userAgent) &&
+    !updateState.isStandalonePwa;
+
   return (
     <div className="fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
       {/* Slim Floating Action Pill Bar */}
-      <div className="hud-glass rounded-xl px-1.5 py-1 flex items-center gap-0.5 text-[10px] sm:text-[11px] hud-mono">
+      <div className="hud-glass rounded-xl px-1.5 py-1 flex flex-wrap items-center justify-end gap-0.5 text-[10px] sm:text-[11px] hud-mono max-w-[92vw]">
         <button
           type="button"
           onClick={() => onSpawn('runway09')}
@@ -77,7 +128,7 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
         <button
           type="button"
           onClick={() => onSpawn('finalApproach')}
-          className="px-2 py-1 rounded-lg hover:bg-cyan-500/25 text-cyan-100 transition-colors cursor-pointer"
+          className="px-2 py-1 rounded-lg hover:bg-cyan-500/25 text-cyan-100 transition-colors cursor-pointer hidden sm:inline-block"
           title="Spawn 2km out on Final Approach"
         >
           Approach
@@ -95,8 +146,32 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
 
         <button
           type="button"
-          onClick={onCycleAircraft}
+          onClick={() =>
+            onUpdateSettings({ gameMode: settings.gameMode === 'free' ? 'survivor' : 'free' })
+          }
           className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+            settings.gameMode === 'survivor'
+              ? 'bg-red-500/30 border-red-400/70 text-red-100'
+              : 'bg-slate-800/45 border-slate-600/40 text-emerald-200 hover:bg-slate-700/60'
+          }`}
+          title="Toggle Free Flight / Survivor Combat Mode"
+        >
+          {settings.gameMode === 'survivor' ? 'SURV' : 'FREE'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCoop}
+          className="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[10px] font-bold cursor-pointer"
+          title="Offline Wi-Fi Co-Op Lobby (Up to 4 devices)"
+        >
+          Co-Op{coopState.connectedCount > 1 ? ` ${coopState.connectedCount}/4` : ''}
+        </button>
+
+        <button
+          type="button"
+          onClick={onCycleAircraft}
+          className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors hidden md:inline-block ${
             settings.aircraftId === 'fighter'
               ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
               : settings.aircraftId === 'alien'
@@ -111,7 +186,7 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
         <button
           type="button"
           onClick={onCycleCamera}
-          className="px-2 py-1 rounded-lg hover:bg-slate-700/60 text-slate-100 uppercase cursor-pointer"
+          className="px-2 py-1 rounded-lg hover:bg-slate-700/60 text-slate-100 uppercase cursor-pointer hidden sm:inline-block"
           title="Cycle Camera (C)"
         >
           {cameraMode}
@@ -119,7 +194,7 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
         <button
           type="button"
           onClick={onCycleTime}
-          className="px-2 py-1 rounded-lg hover:bg-slate-700/60 text-amber-200 cursor-pointer"
+          className="px-2 py-1 rounded-lg hover:bg-slate-700/60 text-amber-200 cursor-pointer hidden lg:inline-block"
           title="Cycle Time of Day (T)"
         >
           {TIME_LABELS[settings.timeOfDay]}
@@ -127,7 +202,7 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
         <button
           type="button"
           onClick={() => onUpdateSettings({ muted: !settings.muted })}
-          className={`px-2 py-1 rounded-lg hover:bg-slate-700/60 cursor-pointer ${
+          className={`px-2 py-1 rounded-lg hover:bg-slate-700/60 cursor-pointer hidden sm:inline-block ${
             settings.muted ? 'text-red-300' : 'text-emerald-200'
           }`}
           title="Toggle Audio (M)"
@@ -137,7 +212,7 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
         <button
           type="button"
           onClick={() => onUpdateSettings({ hudVisible: !settings.hudVisible })}
-          className={`px-2 py-1 rounded-lg hover:bg-slate-700/60 cursor-pointer ${
+          className={`px-2 py-1 rounded-lg hover:bg-slate-700/60 cursor-pointer hidden md:inline-block ${
             settings.hudVisible ? 'text-slate-100' : 'text-amber-300'
           }`}
           title="Toggle Clean Screenshot HUD (H)"
@@ -162,13 +237,13 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
 
       {/* Collapsible Settings Drawer */}
       {drawerOpen && (
-        <div className="hud-glass w-[320px] max-h-[82vh] overflow-y-auto rounded-2xl p-4 text-xs text-slate-200 shadow-2xl space-y-4">
+        <div className="hud-glass w-[340px] max-w-[94vw] max-h-[82vh] overflow-y-auto rounded-2xl p-4 text-xs text-slate-200 shadow-2xl space-y-4">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-slate-600/40 pb-2">
             <div>
               <h2 className="text-sm font-bold text-slate-100 tracking-tight">AetherWing Settings</h2>
               <p className="hud-mono text-[10px] text-emerald-300/80">
-                WebGL2 Procedural Sim · v{updateState.currentVersion}
+                WebGL2 Sim · v{updateState.currentVersion}
               </p>
             </div>
             <button
@@ -180,13 +255,39 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
             </button>
           </div>
 
+          {/* Progression Balance & Sandbox Toggle */}
+          <section className="rounded-xl bg-slate-900/60 border border-amber-400/30 p-2.5 space-y-2">
+            <div className="flex items-center justify-between hud-mono text-[11px]">
+              <span className="text-slate-400">Pilot Points</span>
+              <span className="text-amber-300 font-black text-sm">
+                {progression.points.toLocaleString()} PTS
+              </span>
+            </div>
+            <div className="flex justify-between hud-mono text-[9px] text-slate-400">
+              <span>Best Wave: {progression.bestSurvivorWave}</span>
+              <span>Best Score: {progression.bestScore}</span>
+            </div>
+            <label className="flex items-center justify-between cursor-pointer pt-1 border-t border-slate-700/50">
+              <span className="text-[11px] text-amber-100 font-medium">Sandbox Unlock All</span>
+              <input
+                type="checkbox"
+                checked={progression.sandboxUnlockAll}
+                onChange={(e) => onToggleSandbox(e.target.checked)}
+                className="accent-amber-400 cursor-pointer"
+              />
+            </label>
+          </section>
+
           {/* Aircraft Hangar Selector */}
           <section className="space-y-1.5">
             <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Aircraft Hangar (V)</h3>
             <div className="grid grid-cols-3 gap-1.5">
               {AIRCRAFT_ORDER.map((id) => {
                 const prof = AIRCRAFT_PROFILES[id];
+                const unlocked = isAircraftUnlocked(id);
                 const active = settings.aircraftId === id;
+                const cost = AIRCRAFT_COSTS[id];
+                const canAfford = progression.points >= cost;
                 const activeCls =
                   id === 'fighter'
                     ? 'bg-emerald-500/30 border-emerald-400/80 text-emerald-100'
@@ -197,17 +298,226 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
                   <button
                     key={id}
                     type="button"
-                    onClick={() => onSelectAircraft(id)}
-                    className={`p-1.5 rounded-lg border text-center transition-colors cursor-pointer ${
+                    onClick={() => {
+                      if (unlocked) onSelectAircraft(id);
+                      else if (canAfford) {
+                        onUnlockAircraft(id);
+                        onSelectAircraft(id);
+                      }
+                    }}
+                    disabled={!unlocked && !canAfford}
+                    className={`p-1.5 rounded-lg border text-center transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                       active ? activeCls : 'bg-slate-900/50 border-slate-700/60 text-slate-300 hover:bg-slate-800/70'
                     }`}
                   >
                     <div className="text-[11px] font-bold leading-tight">{prof.shortName}</div>
-                    <div className="hud-mono text-[9px] opacity-80">{prof.speedTag}</div>
+                    <div className="hud-mono text-[9px] opacity-85">
+                      {unlocked ? prof.speedTag : `🔒 ${cost}`}
+                    </div>
                   </button>
                 );
               })}
             </div>
+          </section>
+
+          {/* Plane Skins (8 Procedural Flag & Livery Designs) */}
+          <section className="space-y-1.5">
+            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Plane Skins &amp; Flags</h3>
+            <div className="grid grid-cols-4 gap-1.5">
+              {SKIN_LIST.map((skin) => {
+                const unlocked = isSkinUnlocked(skin.id);
+                const active = settings.skinId === skin.id;
+                const cost = SKIN_COSTS[skin.id];
+                const canAfford = progression.points >= cost;
+                return (
+                  <button
+                    key={skin.id}
+                    type="button"
+                    disabled={!unlocked && !canAfford}
+                    onClick={() => {
+                      if (unlocked) onUpdateSettings({ skinId: skin.id });
+                      else if (canAfford) {
+                        onUnlockSkin(skin.id);
+                        onUpdateSettings({ skinId: skin.id });
+                      }
+                    }}
+                    className={`p-1 rounded-lg border text-center transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      active
+                        ? 'bg-cyan-500/25 border-cyan-300 text-white'
+                        : 'bg-slate-900/50 border-slate-700/60 text-slate-300 hover:bg-slate-800/70'
+                    }`}
+                    title={unlocked ? skin.label : `Unlock ${skin.label} (${cost} PTS)`}
+                  >
+                    <div
+                      className="w-full h-4 rounded mb-1 border border-white/25"
+                      style={{ background: skin.swatchCss }}
+                    />
+                    <div className="hud-mono text-[8px] leading-tight truncate">
+                      {unlocked ? skin.label : `🔒${cost}`}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Secondary Weapons Loadout */}
+          <section className="space-y-1.5">
+            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">
+              Secondary Weapon ({AIRCRAFT_PROFILES[settings.aircraftId].shortName})
+            </h3>
+            <div className="space-y-1">
+              {SECONDARY_WEAPONS[settings.aircraftId].map((w) => {
+                const unlocked = isWeaponUnlocked(w.id);
+                const selected = settings.selectedSecondaryWeapon[settings.aircraftId] === w.id;
+                const cost = WEAPON_COSTS[w.id] ?? w.cost;
+                const canAfford = progression.points >= cost;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    disabled={!unlocked && !canAfford}
+                    onClick={() => {
+                      if (unlocked) {
+                        onUpdateSettings({
+                          selectedSecondaryWeapon: {
+                            ...settings.selectedSecondaryWeapon,
+                            [settings.aircraftId]: w.id,
+                          },
+                        });
+                      } else if (canAfford) {
+                        onUnlockWeapon(w.id);
+                        onUpdateSettings({
+                          selectedSecondaryWeapon: {
+                            ...settings.selectedSecondaryWeapon,
+                            [settings.aircraftId]: w.id,
+                          },
+                        });
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer disabled:opacity-50 ${
+                      selected
+                        ? 'bg-orange-500/25 border-orange-400/75 text-orange-100 font-bold'
+                        : 'bg-slate-900/50 border-slate-700/60 text-slate-300 hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <span>{w.name}</span>
+                    <span className="hud-mono text-[10px]">
+                      {unlocked ? (selected ? 'EQUIPPED' : 'EQUIP') : `🔒 ${cost}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Combat Mode, Difficulty & AI Wingmen */}
+          <section className="space-y-2 border-t border-slate-600/40 pt-3">
+            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Combat &amp; Squad</h3>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['free', 'survivor'] as GameMode[]).map((gm) => (
+                <button
+                  key={gm}
+                  type="button"
+                  onClick={() => onUpdateSettings({ gameMode: gm })}
+                  className={`py-1.5 rounded-lg border text-[11px] font-bold capitalize cursor-pointer ${
+                    settings.gameMode === gm
+                      ? gm === 'survivor'
+                        ? 'bg-red-500/30 border-red-400/75 text-red-100'
+                        : 'bg-emerald-500/30 border-emerald-400/75 text-emerald-100'
+                      : 'bg-slate-900/50 border-slate-700/60 text-slate-300'
+                  }`}
+                >
+                  {gm === 'free' ? 'Free Flight' : 'Survivor Waves'}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['rookie', 'veteran', 'ace'] as Difficulty[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onUpdateSettings({ difficulty: d })}
+                  className={`py-1 rounded-lg border text-[10px] capitalize cursor-pointer ${
+                    settings.difficulty === d
+                      ? 'bg-amber-500/30 border-amber-400/70 text-amber-100 font-bold'
+                      : 'bg-slate-900/50 border-slate-700/60 text-slate-300'
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300">AI Wingmen (Max {maxAi})</span>
+              <div className="flex items-center gap-1.5 hud-mono">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ aiWingmenCount: Math.max(0, settings.aiWingmenCount - 1) })}
+                  className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                >
+                  −
+                </button>
+                <span className="w-5 text-center font-bold text-emerald-300">{settings.aiWingmenCount}</span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ aiWingmenCount: Math.min(maxAi, settings.aiWingmenCount + 1) })}
+                  className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Mobile Controls & Pilot Callsign */}
+          <section className="space-y-2 border-t border-slate-600/40 pt-3">
+            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Mobile &amp; Pilot ID</h3>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                maxLength={14}
+                value={callsignDraft}
+                onChange={(e) => setCallsignDraft(e.target.value.toUpperCase())}
+                className="flex-1 rounded-lg bg-slate-900/80 border border-slate-700/80 px-2 py-1 hud-mono text-[11px] text-white"
+                placeholder="Pilot callsign"
+              />
+              <button
+                type="button"
+                onClick={applyCallsign}
+                className="px-2.5 py-1 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 text-[11px] cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300">Touch Controls</span>
+              <div className="flex gap-1">
+                {(['auto', 'on', 'off'] as MobileControlsMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onUpdateSettings({ mobileControls: m })}
+                    className={`px-2 py-0.5 rounded border text-[10px] uppercase cursor-pointer ${
+                      settings.mobileControls === m
+                        ? 'bg-cyan-500/30 border-cyan-400/70 text-cyan-100'
+                        : 'bg-slate-900/50 border-slate-700/60 text-slate-400'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-slate-300">Tilt-to-Steer (Gyro)</span>
+              <input
+                type="checkbox"
+                checked={settings.tiltSteer}
+                onChange={(e) => onUpdateSettings({ tiltSteer: e.target.checked })}
+                className="accent-cyan-400 cursor-pointer"
+              />
+            </label>
           </section>
 
           {/* Remote Airstrip Quick Spawns */}
@@ -374,9 +684,11 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
             </div>
           </section>
 
-          {/* Updates & Version (Required Auto-Update Settings Section) */}
+          {/* Updates, GitHub Releases & Install App */}
           <section className="space-y-2 border-t border-slate-600/40 pt-3">
-            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Updates &amp; Version</h3>
+            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">
+              Updates, GitHub &amp; Install App
+            </h3>
             <div className="flex justify-between hud-mono text-[11px]">
               <span className="text-slate-400">Installed</span>
               <span className="text-emerald-200 font-semibold">v{updateState.currentVersion}</span>
@@ -387,6 +699,28 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
                 {updateState.latestVersion ? `v${updateState.latestVersion}` : '—'}
               </span>
             </div>
+
+            {updateState.isStandalonePwa ? (
+              <div className="text-[10px] hud-mono text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/30 rounded-lg px-2.5 py-1.5 text-center">
+                ✓ Installed as Standalone App
+              </div>
+            ) : updateState.canInstallPwa ? (
+              <button
+                type="button"
+                onClick={onInstallPwa}
+                className="w-full py-2 rounded-lg bg-cyan-500/30 hover:bg-cyan-500/45 border border-cyan-300/75 text-cyan-50 font-bold text-[11px] cursor-pointer"
+              >
+                ⬇ Install AetherWing App
+              </button>
+            ) : isIosSafari ? (
+              <p className="text-[10px] text-cyan-200/85 bg-cyan-500/10 border border-cyan-400/25 rounded-lg px-2.5 py-1.5">
+                On iOS Safari: tap <strong>Share → Add to Home Screen</strong> to install offline.
+              </p>
+            ) : (
+              <p className="text-[10px] text-slate-400">
+                Use your browser menu to install AetherWing for offline play.
+              </p>
+            )}
 
             <label className="flex items-center justify-between cursor-pointer">
               <span className="text-slate-300">Auto-Update</span>
@@ -424,7 +758,7 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
                 disabled={updateState.checking}
                 className="flex-1 py-1.5 rounded-lg bg-slate-700/70 hover:bg-slate-600/80 disabled:opacity-50 text-[11px] font-medium text-slate-100 cursor-pointer"
               >
-                {updateState.checking ? 'Checking…' : 'Check for Updates'}
+                {updateState.checking ? 'Checking…' : 'Check Updates'}
               </button>
               {updateState.updateAvailable && (
                 <button
@@ -436,6 +770,17 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
                 </button>
               )}
             </div>
+
+            {updateState.releaseNotesUrl && (
+              <a
+                href={updateState.releaseNotesUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="block text-center hud-mono text-[10px] text-cyan-300 hover:text-cyan-200 underline pt-0.5"
+              >
+                View GitHub Releases →
+              </a>
+            )}
           </section>
         </div>
       )}

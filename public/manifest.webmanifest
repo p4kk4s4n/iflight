@@ -1,0 +1,19 @@
+{
+  "name": "AetherWing — 3D Flight Simulator",
+  "short_name": "AetherWing",
+  "description": "100% procedural WebGL2 3D flight simulator with combat, survivor waves, and offline Wi-Fi co-op.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "theme_color": "#020617",
+  "background_color": "#020617",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

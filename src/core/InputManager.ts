@@ -12,6 +12,11 @@ export interface InputCallbacks {
   onGearToggle: () => void;
   onAircraftCycle: () => void;
   onThrottleAttemptWhileOff: () => void;
+  onPrimaryFire: () => void;
+  onSecondaryFire: () => void;
+  onTargetLockCycle: () => void;
+  onSwapSecondaryWeapon: () => void;
+  onSquadPing: () => void;
   onOrbitDrag: (dx: number, dy: number) => void;
   onOrbitZoom: (deltaY: number) => void;
   isOrbitMode: () => boolean;
@@ -35,6 +40,11 @@ export class InputManager {
   private smoothPitch = 0;
   private smoothRoll = 0;
   private smoothRudder = 0;
+  private touchPitch = 0;
+  private touchRoll = 0;
+  private touchRudder = 0;
+  private touchActive = false;
+  private touchFirePrimary = false;
   private dragging = false;
   private lastMouseX = 0;
   private lastMouseY = 0;
@@ -63,6 +73,25 @@ export class InputManager {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   }
 
+  public setTouchInput(patch: {
+    pitch?: number;
+    roll?: number;
+    rudder?: number;
+    throttle?: number;
+    firingPrimary?: boolean;
+    active?: boolean;
+  }): void {
+    if (patch.active !== undefined) this.touchActive = patch.active;
+    if (patch.pitch !== undefined) this.touchPitch = clamp(patch.pitch, -1, 1);
+    if (patch.roll !== undefined) this.touchRoll = clamp(patch.roll, -1, 1);
+    if (patch.rudder !== undefined) this.touchRudder = clamp(patch.rudder, -1, 1);
+    if (patch.throttle !== undefined) {
+      this.throttle = clamp(patch.throttle, 0, 1);
+      if (this.throttle > 0.05) this.callbacks.onThrottleAttemptWhileOff();
+    }
+    if (patch.firingPrimary !== undefined) this.touchFirePrimary = patch.firingPrimary;
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.callbacks.onFirstGesture();
     if (this.isTypingInForm(e.target)) return;
@@ -73,7 +102,8 @@ export class InputManager {
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
-      code === 'Space'
+      code === 'Space' ||
+      code === 'Tab'
     ) {
       e.preventDefault();
     }
@@ -91,6 +121,10 @@ export class InputManager {
       else if (code === 'KeyI') this.callbacks.onEngineToggle();
       else if (code === 'KeyG') this.callbacks.onGearToggle();
       else if (code === 'KeyV') this.callbacks.onAircraftCycle();
+      else if (code === 'KeyX') this.callbacks.onSecondaryFire();
+      else if (code === 'Tab') this.callbacks.onTargetLockCycle();
+      else if (code === 'Digit1' || code === 'Digit2') this.callbacks.onSwapSecondaryWeapon();
+      else if (code === 'KeyP') this.callbacks.onSquadPing();
     }
   };
 
@@ -164,6 +198,20 @@ export class InputManager {
     }
 
     let brakes = this.keys.has('KeyB') ? 1.0 : 0.0;
+
+    // Continuous primary fire trigger (Space or Mobile FIRE button)
+    if (this.keys.has('Space') || this.touchFirePrimary) {
+      this.callbacks.onPrimaryFire();
+    }
+
+    // Merge virtual touch / gyro inputs
+    if (this.touchActive && rawPitch === 0 && rawRoll === 0) {
+      rawPitch = this.touchPitch;
+      rawRoll = this.touchRoll;
+    }
+    if (rawRudder === 0 && Math.abs(this.touchRudder) > 0.01) {
+      rawRudder = this.touchRudder;
+    }
 
     // Optional Mouse Yoke Mode
     if (mouseYokeEnabled && rawPitch === 0 && rawRoll === 0 && !this.callbacks.isOrbitMode()) {

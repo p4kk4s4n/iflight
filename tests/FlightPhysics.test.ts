@@ -5,6 +5,18 @@ import { DEFAULT_SEED } from '../src/world/Airfields';
 
 const BASE_SETTINGS: SimSettings = {
   aircraftId: 'bush',
+  skinId: 'standard',
+  gameMode: 'free',
+  difficulty: 'veteran',
+  aiWingmenCount: 0,
+  selectedSecondaryWeapon: {
+    bush: 'bush_rockets',
+    fighter: 'fighter_aim9',
+    alien: 'alien_beam',
+  },
+  mobileControls: 'auto',
+  tiltSteer: false,
+  callsign: 'TEST-1',
   quality: 'high',
   timeOfDay: 'dawn',
   sunCycle: false,

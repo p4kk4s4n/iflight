@@ -651,6 +651,89 @@ export class SoundEngine {
     osc.stop(now + 0.14);
   }
 
+  public playWeaponFire(weaponId: string): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+
+    if (weaponId === 'bush_mg') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(65, now + 0.06);
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.07);
+    } else if (weaponId === 'fighter_vulcan') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.04);
+      g.gain.setValueAtTime(0.07, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.05);
+    } else if (weaponId === 'alien_plasma') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(980, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.08);
+      g.gain.setValueAtTime(0.085, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.095);
+    } else if (weaponId === 'alien_beam' || weaponId === 'alien_arc') {
+      osc.type = weaponId === 'alien_arc' ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(weaponId === 'alien_arc' ? 1420 : 620, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.28);
+      g.gain.setValueAtTime(0.16, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.32);
+    } else {
+      // Rocket / Missile / Bomb / Singularity launch whoosh
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(weaponId === 'alien_singularity' ? 420 : 280, now);
+      osc.frequency.exponentialRampToValueAtTime(weaponId === 'bush_napalm' ? 110 : 75, now + 0.32);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.37);
+    }
+  }
+
+  public playTargetLock(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1320, now);
+    osc.frequency.setValueAtTime(1760, now + 0.05);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.13);
+  }
+
+  public playHitConfirm(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2100, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.045, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.05);
+  }
+
+  public playRadioPing(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.setValueAtTime(1174, now + 0.07);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.18);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

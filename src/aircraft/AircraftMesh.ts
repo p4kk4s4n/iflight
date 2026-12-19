@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import type { AircraftId } from '../types/sim';
+import type { AircraftId, SkinId } from '../types/sim';
 import type { FlightPhysics } from './FlightPhysics';
+import { getSkinMeta, getSkinTexture } from './Skins';
 
 function createPanelTexture(theme: 'bush' | 'fighter' | 'alien'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -118,6 +119,19 @@ function createPanelTexture(theme: 'bush' | 'fighter' | 'alien'): THREE.CanvasTe
 export class AircraftMesh {
   public readonly root = new THREE.Group();
   private activeId: AircraftId = 'bush';
+  private activeSkin: SkinId = 'standard';
+
+  // Skin-targetable material handles per airframe
+  private skinMats: {
+    bushPrimary?: THREE.MeshStandardMaterial;
+    bushSecondary?: THREE.MeshStandardMaterial;
+    bushAccent?: THREE.MeshStandardMaterial;
+    fighterPrimary?: THREE.MeshStandardMaterial;
+    fighterSecondary?: THREE.MeshStandardMaterial;
+    fighterAccent?: THREE.MeshStandardMaterial;
+    alienPrimary?: THREE.MeshStandardMaterial;
+    alienSecondary?: THREE.MeshStandardMaterial;
+  } = {};
 
   private readonly bushGroup = new THREE.Group();
   private readonly fighterGroup = new THREE.Group();
@@ -223,6 +237,40 @@ export class AircraftMesh {
     this.bushGroup.visible = id === 'bush';
     this.fighterGroup.visible = id === 'fighter';
     this.alienGroup.visible = id === 'alien';
+    this.applySkin(this.activeSkin);
+  }
+
+  public applySkin(skinId: SkinId): void {
+    this.activeSkin = skinId;
+    const meta = getSkinMeta(skinId);
+    const tex = getSkinTexture(skinId);
+
+    const setMat = (m: THREE.MeshStandardMaterial | undefined, col: number, useTex: boolean) => {
+      if (!m) return;
+      m.color.setHex(useTex && tex ? 0xffffff : col);
+      m.map = useTex ? tex : null;
+      m.needsUpdate = true;
+    };
+
+    if (skinId === 'standard') {
+      setMat(this.skinMats.bushPrimary, 0xf1f5f9, false);
+      setMat(this.skinMats.bushSecondary, 0x0f2744, false);
+      setMat(this.skinMats.bushAccent, 0xf59e0b, false);
+      setMat(this.skinMats.fighterPrimary, 0x475569, false);
+      setMat(this.skinMats.fighterSecondary, 0x1e293b, false);
+      setMat(this.skinMats.fighterAccent, 0xf59e0b, false);
+      setMat(this.skinMats.alienPrimary, 0x0f172a, false);
+      setMat(this.skinMats.alienSecondary, 0x1e1b4b, false);
+    } else {
+      setMat(this.skinMats.bushPrimary, meta.primaryHex, true);
+      setMat(this.skinMats.bushSecondary, meta.secondaryHex, false);
+      setMat(this.skinMats.bushAccent, meta.accentHex, false);
+      setMat(this.skinMats.fighterPrimary, meta.primaryHex, true);
+      setMat(this.skinMats.fighterSecondary, meta.secondaryHex, false);
+      setMat(this.skinMats.fighterAccent, meta.accentHex, false);
+      setMat(this.skinMats.alienPrimary, meta.primaryHex, true);
+      setMat(this.skinMats.alienSecondary, meta.secondaryHex, false);
+    }
   }
 
   private addMesh(
@@ -247,6 +295,9 @@ export class AircraftMesh {
     const bodyWhite = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.58, metalness: 0.12 });
     const accentNavy = new THREE.MeshStandardMaterial({ color: 0x0f2744, roughness: 0.38, metalness: 0.25 });
     const accentAmber = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.36, metalness: 0.18 });
+    this.skinMats.bushPrimary = bodyWhite;
+    this.skinMats.bushSecondary = accentNavy;
+    this.skinMats.bushAccent = accentAmber;
     const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.52, metalness: 0.65 });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.92, metalness: 0.05 });
     const cabinDark = new THREE.MeshStandardMaterial({ color: 0x171d26, roughness: 0.85, metalness: 0.15 });
@@ -488,6 +539,9 @@ export class AircraftMesh {
     const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.52 });
     const hullDark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.46, metalness: 0.62 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.3 });
+    this.skinMats.fighterPrimary = hullMat;
+    this.skinMats.fighterSecondary = hullDark;
+    this.skinMats.fighterAccent = trimMat;
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.9 });
     const canopyMat = new THREE.MeshPhysicalMaterial({
       color: 0x38bdf8,
@@ -699,6 +753,8 @@ export class AircraftMesh {
     const p = this.alienGroup;
     const obsidianMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.24, metalness: 0.82 });
     const slateMat = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.30, metalness: 0.68 });
+    this.skinMats.alienPrimary = obsidianMat;
+    this.skinMats.alienSecondary = slateMat;
     const violetGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.45, 3.6), toneMapped: false });
     const canopyMat = new THREE.MeshPhysicalMaterial({
       color: 0x67e8f9,
