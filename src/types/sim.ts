@@ -1,0 +1,276 @@
+export type QualityPreset = 'balanced' | 'high' | 'ultra';
+export type TimeOfDayPreset = 'dawn' | 'noon' | 'sunset' | 'twilight';
+export type CameraMode = 'chase' | 'cockpit' | 'orbit';
+export type SpawnPreset = 'runway09' | 'finalApproach' | 'freeFlight' | 'alpineLake' | 'highlandRidge';
+export type WindLevel = 'calm' | 'breeze' | 'gusty';
+export type SurfaceType = 'asphalt' | 'gravel' | 'grass' | 'water';
+export type FlapsStage = 0 | 1 | 2;
+export type UpdateInstallMode = 'idle' | 'next-load';
+export type AircraftId = 'bush' | 'fighter' | 'alien';
+export type EngineState = 'off' | 'starting' | 'running' | 'shutting_down';
+export type ExplosionKind = 'standard' | 'incendiary' | 'sonic' | 'water';
+export type HangarPhase = 'idle' | 'opening' | 'taxiing' | 'parking' | 'closing' | 'stored';
+
+export interface RunwayScreenMarker {
+  id: string;
+  shortName: string;
+  xPct: number;
+  yPct: number;
+  onScreen: boolean;
+  distanceKm: number;
+  opacity: number;
+  edgeAngleDeg: number;
+  isNearest: boolean;
+}
+
+export interface CrashEvent {
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  kind: ExplosionKind;
+}
+
+export interface BirdStrikeEvent {
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  damagePct: number;
+  hullAfter: number;
+}
+
+export interface QualityConfig {
+  label: string;
+  nearRadius: number;
+  farRadius: number;
+  shadowSize: number;
+  bloomStrength: number;
+  foliageDensity: number;
+  cumulusCount: number;
+  pixelRatioCap: number;
+}
+
+export const QUALITY_CONFIGS: Record<QualityPreset, QualityConfig> = {
+  balanced: {
+    label: 'Balanced',
+    nearRadius: 3,
+    farRadius: 8,
+    shadowSize: 1024,
+    bloomStrength: 0.18,
+    foliageDensity: 0.55,
+    cumulusCount: 28,
+    pixelRatioCap: 1.5,
+  },
+  high: {
+    label: 'High',
+    nearRadius: 4,
+    farRadius: 12,
+    shadowSize: 2048,
+    bloomStrength: 0.24,
+    foliageDensity: 1.0,
+    cumulusCount: 44,
+    pixelRatioCap: 2.0,
+  },
+  ultra: {
+    label: 'Ultra',
+    nearRadius: 6,
+    farRadius: 18,
+    shadowSize: 4096,
+    bloomStrength: 0.28,
+    foliageDensity: 1.65,
+    cumulusCount: 64,
+    pixelRatioCap: 2.0,
+  },
+};
+
+export interface AirfieldDef {
+  id: string;
+  name: string;
+  shortName: string;
+  cx: number;
+  cz: number;
+  headingDeg: number; // Runway direction A -> B (0 = North/-Z, 90 = East/+X)
+  length: number;
+  width: number;
+  elevation: number; // MSL meters (flattened terrain plateau height)
+  surface: 'asphalt' | 'gravel';
+  hasPapi: boolean;
+  hasPapiBothEnds: boolean;
+  hasTower: boolean;
+  hasHangar: boolean;
+  hasPier: boolean;
+  designatorA: string;
+  designatorB: string;
+}
+
+export interface ControlInput {
+  pitch: number;    // -1 (nose down) .. +1 (nose up)
+  roll: number;     // -1 (left wing down) .. +1 (right wing down)
+  rudder: number;   // -1 (yaw left) .. +1 (yaw right)
+  throttle: number; // 0 .. 1
+  brakes: number;   // 0 .. 1
+}
+
+export interface SimSettings {
+  aircraftId: AircraftId;
+  quality: QualityPreset;
+  timeOfDay: TimeOfDayPreset;
+  sunCycle: boolean;
+  windLevel: WindLevel;
+  seed: number;
+  invertPitch: boolean;
+  autoRudder: boolean;
+  mouseYoke: boolean;
+  muted: boolean;
+  hudVisible: boolean;
+}
+
+export interface NavBeacon {
+  id: string;
+  name: string;
+  shortName: string;
+  bearingDeg: number;
+  distanceKm: number;
+  elevationFt: number;
+}
+
+export type LandingGrade =
+  | 'Butter!'
+  | 'Smooth'
+  | 'Firm'
+  | 'Hard Bounce'
+  | 'Bush Landing!'
+  | 'Gear Collapse'
+  | 'Terrain Impact'
+  | 'Water Splashdown';
+
+export interface LandingScorecard {
+  grade: LandingGrade;
+  isCrash: boolean;
+  airfieldId: string | null;
+  airfieldName: string;
+  verticalSpeedFpm: number; // Positive magnitude at touchdown
+  centerlineOffsetM: number;
+  flarePitchDeg: number;
+  bounces: number;
+  touchdownSpeedKts: number;
+  timestamp: number;
+}
+
+export interface HorizonFrame {
+  pitchDeg: number;
+  rollDeg: number;
+  headingDeg: number;
+  airspeedKts: number;
+  altitudeMslFt: number;
+  vsiFpm: number;
+  mouseYokeX: number;
+  mouseYokeY: number;
+  mouseYokeActive: boolean;
+  flightPathXDeg: number;
+  flightPathYDeg: number;
+  inCloudDensity: number;
+  cloudMistRgb: [number, number, number];
+}
+
+export interface FlightTelemetry {
+  aircraftId: AircraftId;
+  aircraftName: string;
+  aircraftCallsign: string;
+  engineState: EngineState;
+  engineSpoolPct: number;
+  mach: number;
+  gLoad: number;
+  afterburnerActive: boolean;
+  hasRetractableGear: boolean;
+  gearDeploy: number;
+  gearTarget: 0 | 1;
+  gearWarning: boolean;
+  hullIntegrity: number;
+  inCloudDensity: number;
+  cloudTurbulence: number;
+  birdStrikeBanner: string | null;
+  hangarPhase: HangarPhase;
+  runwayMarkers: RunwayScreenMarker[];
+  airspeedKts: number;
+  groundspeedKts: number;
+  altitudeMslFt: number;
+  altitudeAglFt: number;
+  vsiFpm: number;
+  headingDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  aoaDeg: number;
+  throttlePct: number;
+  rpm: number;
+  flapsDeg: number;
+  flapsStage: FlapsStage;
+  braking: boolean;
+  onGround: boolean;
+  surfaceType: SurfaceType;
+  isStalling: boolean;
+  terrainWarning: boolean;
+  crashed: boolean;
+  crashReason: string | null;
+  windSpeedKts: number;
+  windDirDeg: number;
+  cameraMode: CameraMode;
+  fps: number;
+  worldX: number;
+  worldZ: number;
+  navBeacons: NavBeacon[];
+  scorecard: LandingScorecard | null;
+  originShifts: number;
+}
+
+export interface ChunkRequest {
+  jobId: number;
+  cx: number;
+  cz: number;
+  lod: 0 | 1;
+  seed: number;
+  foliageDensity: number;
+}
+
+export interface ChunkResponse {
+  jobId: number;
+  cx: number;
+  cz: number;
+  lod: 0 | 1;
+  positions: Float32Array;
+  normals: Float32Array;
+  waterMask: Float32Array;
+  indices: Uint32Array;
+  hasWater: boolean;
+  waterPositions?: Float32Array;
+  waterDepths?: Float32Array;
+  waterIndices?: Uint32Array;
+  coniferCount: number;
+  coniferMatrices: Float32Array;
+  coniferColors: Float32Array;
+  broadleafCount: number;
+  broadleafMatrices: Float32Array;
+  broadleafColors: Float32Array;
+}
+
+export interface AppVersionManifest {
+  version: string;
+  releasedAt: string;
+  commit: string;
+  repo: string;
+}
+
+export interface UpdateState {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  checking: boolean;
+  lastCheckedAt: number | null;
+  error: string | null;
+  autoUpdateEnabled: boolean;
+  installMode: UpdateInstallMode;
+  deferredReason: string | null;
+  waitingWorker: boolean;
+}
