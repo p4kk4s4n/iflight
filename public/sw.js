@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'aetherwing-v2.1.0';
+const CACHE_VERSION = 'aetherwing-v2.1.1';
 
 async function warmCache() {
   try {

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 import type { CoopState } from '../types/sim';
 import { copyTextSafe, MAX_PARTY_SIZE } from '../net/CoopProtocol';
 import type { CoopManager } from '../net/CoopManager';
@@ -14,7 +13,7 @@ interface CoopLobbyProps {
   onSetAiWingmen: (count: number) => void;
 }
 
-const QrCanvas: React.FC<{ value: string; size?: number }> = ({ value, size = 210 }) => {
+const QrCanvas: React.FC<{ value: string; size?: number }> = ({ value, size = 190 }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -34,97 +33,30 @@ const QrCanvas: React.FC<{ value: string; size?: number }> = ({ value, size = 21
   );
 };
 
-interface QrScannerProps {
-  onDecoded: (text: string) => void;
-  onClose: () => void;
+async function shareOrCopy(text: string, title: string): Promise<'shared' | 'copied' | 'failed'> {
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text });
+      return 'shared';
+    } catch {
+      // User cancelled share sheet or browser blocked; fall through to copy
+    }
+  }
+  const ok = await copyTextSafe(text);
+  return ok ? 'copied' : 'failed';
 }
 
-const QrCameraScanner: React.FC<QrScannerProps> = ({ onDecoded, onClose }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [camError, setCamError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let rafId: number | null = null;
-    let cancelled = false;
-
-    const start = async () => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCamError('Camera API requires HTTPS or localhost. Use Copy/Paste below.');
-        return;
-      }
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-        });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
-        await video.play();
-
-        const tick = () => {
-          if (cancelled) return;
-          const v = videoRef.current;
-          const c = canvasRef.current;
-          if (v && c && v.readyState === v.HAVE_ENOUGH_DATA) {
-            c.width = v.videoWidth;
-            c.height = v.videoHeight;
-            const ctx = c.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(v, 0, 0, c.width, c.height);
-              const img = ctx.getImageData(0, 0, c.width, c.height);
-              const hit = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-              if (hit?.data) {
-                onDecoded(hit.data);
-                return;
-              }
-            }
-          }
-          rafId = requestAnimationFrame(tick);
-        };
-        rafId = requestAnimationFrame(tick);
-      } catch (err) {
-        setCamError(err instanceof Error ? err.message : 'Unable to access camera.');
-      }
-    };
-
-    void start();
-    return () => {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      if (stream) stream.getTracks().forEach((t) => t.stop());
-    };
-  }, [onDecoded]);
-
-  return (
-    <div className="rounded-xl bg-slate-950/90 border border-cyan-400/40 p-2 space-y-2">
-      <div className="flex items-center justify-between">
-        <span className="hud-mono text-[10px] text-cyan-300 uppercase">Camera QR Scanner</span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-[11px] text-slate-300 hover:text-white px-1.5 cursor-pointer"
-        >
-          Close Cam
-        </button>
-      </div>
-      {camError ? (
-        <p className="text-[11px] text-amber-300 p-2">{camError}</p>
-      ) : (
-        <div className="relative overflow-hidden rounded-lg bg-black aspect-[4/3]">
-          <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
-          <div className="pointer-events-none absolute inset-6 border-2 border-cyan-300/75 rounded-lg" />
-          <canvas ref={canvasRef} className="hidden" />
-        </div>
-      )}
-    </div>
-  );
-};
+async function readClipboardSafe(): Promise<string | null> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+    try {
+      const txt = await navigator.clipboard.readText();
+      return txt || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 export const CoopLobby: React.FC<CoopLobbyProps> = ({
   open,
@@ -134,13 +66,17 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
   onUpdateCallsign,
   onSetAiWingmen,
 }) => {
-  const [tab, setTab] = useState<'qr' | 'lan'>(coopState.lanAvailable ? 'lan' : 'qr');
+  const [connMode, setConnMode] = useState<'direct' | 'lan'>(coopState.lanAvailable ? 'lan' : 'direct');
+  const [directRole, setDirectRole] = useState<'host' | 'join'>('host');
   const [joinCode, setJoinCode] = useState('');
   const [callsignDraft, setCallsignDraft] = useState(coopState.callsign);
+
   const [hostInvite, setHostInvite] = useState<{ slotIndex: number; token: string } | null>(null);
   const [guestReplyToken, setGuestReplyToken] = useState<string | null>(null);
-  const [pasteText, setPasteText] = useState('');
-  const [scanMode, setScanMode] = useState<'none' | 'hostReply' | 'guestInvite'>('none');
+  const [replyInput, setReplyInput] = useState('');
+  const [inviteInput, setInviteInput] = useState('');
+  const [showQr, setShowQr] = useState(false);
+
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -149,7 +85,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
   }, [coopState.callsign]);
 
   useEffect(() => {
-    if (open && coopState.lanAvailable) setTab('lan');
+    if (open && coopState.lanAvailable) setConnMode('lan');
   }, [open, coopState.lanAvailable]);
 
   if (!open) return null;
@@ -167,9 +103,10 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
     if (!coopManager) return;
     setBusy(true);
     setFeedback(null);
+    setShowQr(false);
     try {
       const code = await coopManager.hostLanRoom();
-      setFeedback(`Hosting LAN room ${code}`);
+      setFeedback(`Room ${code} ready — share the 4-letter code!`);
     } catch (e) {
       setFeedback(e instanceof Error ? e.message : 'LAN host failed');
     } finally {
@@ -182,8 +119,9 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
     setBusy(true);
     setFeedback(null);
     try {
-      await coopManager.joinLanRoom(joinCode.trim().toUpperCase());
-      setFeedback(`Joined room ${joinCode.trim().toUpperCase()}`);
+      const code = joinCode.trim().toUpperCase();
+      await coopManager.joinLanRoom(code);
+      setFeedback(`Joined room ${code}`);
     } catch (e) {
       setFeedback(e instanceof Error ? e.message : 'LAN join failed');
     } finally {
@@ -191,65 +129,81 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
     }
   };
 
-  const handleCreateQrInvite = async () => {
+  const handleCreateRoomKey = async () => {
     if (!coopManager) return;
     setBusy(true);
     setFeedback(null);
     setGuestReplyToken(null);
+    setShowQr(false);
     try {
       const inv = await coopManager.hostQrCreateInvite();
       setHostInvite(inv);
-      setFeedback(`Slot ${inv.slotIndex} invite ready — have guest scan or paste it.`);
+      setFeedback(`Slot ${inv.slotIndex} Room Key ready — Share or Copy it to your wingman.`);
     } catch (e) {
-      setFeedback(e instanceof Error ? e.message : 'Failed to create invite QR');
+      setFeedback(e instanceof Error ? e.message : 'Failed to create Room Key');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleHostAcceptReply = async (token: string) => {
-    if (!coopManager || !hostInvite) return;
-    setScanMode('none');
+  const handleHostConnectReply = async () => {
+    if (!coopManager || !hostInvite || !replyInput.trim()) return;
     setBusy(true);
+    setFeedback(null);
     try {
-      await coopManager.hostQrAcceptReply(hostInvite.slotIndex, token.trim());
-      setFeedback(`Slot ${hostInvite.slotIndex} reply accepted — pairing!`);
-      setPasteText('');
+      await coopManager.hostQrAcceptReply(hostInvite.slotIndex, replyInput.trim());
+      setFeedback(`Slot ${hostInvite.slotIndex} connected!`);
+      setReplyInput('');
     } catch (e) {
-      setFeedback(e instanceof Error ? e.message : 'Invalid reply code');
+      setFeedback(e instanceof Error ? e.message : 'Invalid Reply Key');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleGuestAcceptInvite = async (token: string) => {
-    if (!coopManager) return;
-    setScanMode('none');
+  const handleGuestCreateReply = async () => {
+    if (!coopManager || !inviteInput.trim()) return;
     setBusy(true);
+    setFeedback(null);
+    setShowQr(false);
     try {
-      const reply = await coopManager.guestQrCreateReply(token.trim());
+      const reply = await coopManager.guestQrCreateReply(inviteInput.trim());
       setGuestReplyToken(reply);
-      setFeedback('Reply QR generated — show or send it back to Host!');
-      setPasteText('');
+      setFeedback('Reply Key created — Share or Copy it back to the Host.');
+      setInviteInput('');
     } catch (e) {
-      setFeedback(e instanceof Error ? e.message : 'Invalid invite code');
+      setFeedback(e instanceof Error ? e.message : 'Invalid Room Key');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCopy = async (text: string, label: string) => {
-    const ok = await copyTextSafe(text);
-    setFeedback(ok ? `${label} copied!` : 'Select and copy the text manually.');
+  const handleShareOrCopy = async (text: string, label: string) => {
+    const res = await shareOrCopy(text, `AetherWing ${label}`);
+    if (res === 'shared') setFeedback(`${label} shared!`);
+    else if (res === 'copied') setFeedback(`${label} copied to clipboard!`);
+    else setFeedback('Select and copy the key manually.');
   };
+
+  const handlePaste = async (setter: (v: string) => void) => {
+    const txt = await readClipboardSafe();
+    if (txt) {
+      setter(txt.trim());
+      setFeedback('Pasted from clipboard.');
+    } else {
+      setFeedback('Long-press or Ctrl+V inside the box to paste.');
+    }
+  };
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-      <div className="hud-glass w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl p-5 text-slate-100 shadow-2xl space-y-4 border border-cyan-400/35">
+      <div className="hud-glass w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl p-5 text-slate-100 shadow-2xl space-y-4 border border-cyan-400/35">
         {/* Header */}
         <div className="flex items-start justify-between border-b border-slate-600/40 pb-3">
           <div>
-            <h2 className="text-lg font-black tracking-tight text-white">Offline Wi-Fi Co-Op (4 Players)</h2>
+            <h2 className="text-lg font-black tracking-tight text-white">Room Key Co-Op (Zero Internet)</h2>
             <p className="hud-mono text-[10px] text-cyan-300/90">
               {coopState.statusText} · {coopState.connectedCount}/{MAX_PARTY_SIZE} pilots
             </p>
@@ -266,7 +220,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
         {/* Pilot Callsign & AI Wingmen */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-900/50 rounded-xl p-3 border border-slate-700/50">
           <div className="space-y-1">
-            <label className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Your Callsign</label>
+            <label className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Callsign</label>
             <div className="flex gap-1.5">
               <input
                 type="text"
@@ -311,61 +265,281 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
           </div>
         </div>
 
-        {/* Mode Switcher Tabs */}
+        {/* Mode Switcher */}
         <div className="grid grid-cols-2 gap-1.5 bg-slate-950/60 p-1 rounded-xl border border-slate-700/50">
           <button
             type="button"
-            onClick={() => setTab('qr')}
+            onClick={() => { setConnMode('direct'); setShowQr(false); }}
             className={`py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              tab === 'qr'
+              connMode === 'direct'
                 ? 'bg-cyan-500/30 border border-cyan-400/60 text-cyan-100'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            QR Direct (No PC)
+            Room Key (No PC)
           </button>
           <button
             type="button"
-            onClick={() => setTab('lan')}
+            onClick={() => { setConnMode('lan'); setShowQr(false); }}
             className={`py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              tab === 'lan'
+              connMode === 'lan'
                 ? 'bg-emerald-500/30 border border-emerald-400/60 text-emerald-100'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            LAN Host {coopState.lanAvailable ? '●' : ''}
+            4-Letter LAN {coopState.lanAvailable ? '●' : ''}
           </button>
         </div>
 
-        {/* Mode B: Local LAN Server */}
-        {tab === 'lan' && (
+        {/* Mode A: Phone-to-Phone Direct Room Key (Zero Camera / Zero Internet) */}
+        {connMode === 'direct' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDirectRole('host')}
+                className={`py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                  directRole === 'host'
+                    ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-100'
+                    : 'bg-slate-900/50 border-slate-700/60 text-slate-400'
+                }`}
+              >
+                1. Host Room
+              </button>
+              <button
+                type="button"
+                onClick={() => setDirectRole('join')}
+                className={`py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                  directRole === 'join'
+                    ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-100'
+                    : 'bg-slate-900/50 border-slate-700/60 text-slate-400'
+                }`}
+              >
+                2. Join with Key
+              </button>
+            </div>
+
+            {directRole === 'host' ? (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleCreateRoomKey()}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500/85 hover:bg-emerald-400 text-slate-950 font-black text-xs tracking-wide cursor-pointer"
+                >
+                  {hostInvite ? `New Room Key (Slot ${Math.min(4, hostInvite.slotIndex + 1)})` : 'Create Room Key'}
+                </button>
+
+                {hostInvite && (
+                  <div className="rounded-xl bg-slate-900/75 border border-emerald-400/40 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="hud-mono text-[10px] uppercase text-emerald-300 font-bold">
+                        Room Key — Slot {hostInvite.slotIndex}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowQr((v) => !v)}
+                        className="hud-mono text-[10px] text-slate-300 hover:text-white underline cursor-pointer"
+                      >
+                        {showQr ? 'Hide QR' : 'Show QR'}
+                      </button>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-950/90 border border-slate-700 px-2.5 py-1.5 hud-mono text-[10px] text-emerald-100 break-all max-h-14 overflow-y-auto select-all">
+                      {hostInvite.token}
+                    </div>
+
+                    <div className="flex gap-2">
+                      {canNativeShare && (
+                        <button
+                          type="button"
+                          onClick={() => void handleShareOrCopy(hostInvite.token, 'Room Key')}
+                          className="flex-1 py-1.5 rounded-lg bg-emerald-500/30 hover:bg-emerald-500/45 border border-emerald-400/60 text-[11px] font-bold text-emerald-100 cursor-pointer"
+                        >
+                          Share Key
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyTextSafe(hostInvite.token).then((ok) =>
+                            setFeedback(ok ? 'Room Key copied!' : 'Select and copy the key manually.')
+                          );
+                        }}
+                        className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold cursor-pointer"
+                      >
+                        Copy Key
+                      </button>
+                    </div>
+
+                    {showQr && <QrCanvas value={hostInvite.token} size={190} />}
+
+                    <div className="border-t border-slate-700/60 pt-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="hud-mono text-[10px] uppercase text-amber-200">
+                          Paste Wingman Reply Key
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handlePaste(setReplyInput)}
+                          className="hud-mono text-[10px] text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                        >
+                          Paste
+                        </button>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={replyInput}
+                          onChange={(e) => setReplyInput(e.target.value)}
+                          placeholder="Paste WW1:... reply key"
+                          className="flex-1 min-w-0 rounded-lg bg-slate-950/85 border border-slate-600 px-2.5 py-1.5 hud-mono text-[10px] text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={!replyInput.trim() || busy}
+                          onClick={() => void handleHostConnectReply()}
+                          className="px-3 py-1.5 rounded-lg bg-amber-500/35 hover:bg-amber-500/50 disabled:opacity-40 border border-amber-400/70 text-[11px] font-bold text-amber-100 cursor-pointer"
+                        >
+                          Connect
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-slate-900/75 border border-cyan-400/35 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="hud-mono text-[10px] uppercase text-cyan-300 font-bold">
+                      Paste Host Room Key
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handlePaste(setInviteInput)}
+                      className="hud-mono text-[10px] text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                    >
+                      Paste
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={inviteInput}
+                    onChange={(e) => setInviteInput(e.target.value)}
+                    placeholder="Paste WW1:... Room Key from Host (sent via AirDrop / Nearby Share / SMS)"
+                    className="w-full rounded-lg bg-slate-950/85 border border-slate-600 px-2.5 py-1.5 hud-mono text-[10px] text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={!inviteInput.trim() || busy}
+                    onClick={() => void handleGuestCreateReply()}
+                    className="w-full py-2 rounded-xl bg-cyan-500/35 hover:bg-cyan-500/50 disabled:opacity-40 border border-cyan-300/70 text-xs font-bold text-cyan-50 cursor-pointer"
+                  >
+                    Create Reply Key
+                  </button>
+                </div>
+
+                {guestReplyToken && (
+                  <div className="rounded-xl bg-slate-900/75 border border-emerald-400/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="hud-mono text-[10px] uppercase text-emerald-300 font-bold">
+                        Send Reply Key to Host
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowQr((v) => !v)}
+                        className="hud-mono text-[10px] text-slate-300 hover:text-white underline cursor-pointer"
+                      >
+                        {showQr ? 'Hide QR' : 'Show QR'}
+                      </button>
+                    </div>
+                    <div className="rounded-lg bg-slate-950/90 border border-slate-700 px-2.5 py-1.5 hud-mono text-[10px] text-emerald-100 break-all max-h-14 overflow-y-auto select-all">
+                      {guestReplyToken}
+                    </div>
+                    <div className="flex gap-2">
+                      {canNativeShare && (
+                        <button
+                          type="button"
+                          onClick={() => void handleShareOrCopy(guestReplyToken, 'Reply Key')}
+                          className="flex-1 py-1.5 rounded-lg bg-cyan-500/30 hover:bg-cyan-500/45 border border-cyan-400/60 text-[11px] font-bold text-cyan-100 cursor-pointer"
+                        >
+                          Share Reply
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyTextSafe(guestReplyToken).then((ok) =>
+                            setFeedback(ok ? 'Reply Key copied!' : 'Select and copy the key manually.')
+                          );
+                        }}
+                        className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold cursor-pointer"
+                      >
+                        Copy Reply
+                      </button>
+                    </div>
+                    {showQr && <QrCanvas value={guestReplyToken} size={190} />}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mode B: 4-Letter LAN Host Server (Zero Internet, Optional Show QR) */}
+        {connMode === 'lan' && (
           <div className="space-y-3">
             {!coopState.lanAvailable ? (
               <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 p-3 text-xs text-amber-100 space-y-1.5">
-                <p className="font-bold">Local LAN server not detected on this URL.</p>
+                <p className="font-bold">Local LAN Host not detected on this URL.</p>
                 <p className="text-[11px] text-amber-200/85">
                   Run <code className="px-1 py-0.5 rounded bg-slate-900">Start-WiFi-Host.bat</code> (or{' '}
-                  <code className="px-1 py-0.5 rounded bg-slate-900">npm run lan-host</code>) on a PC on your Wi-Fi,
-                  then open the printed IP URL — or switch to <strong>QR Direct (No PC)</strong>.
+                  <code className="px-1 py-0.5 rounded bg-slate-900">npm run lan-host</code>) on a PC on your Wi-Fi
+                  for instant 4-letter room codes — or use <strong>Room Key (No PC)</strong>.
                 </p>
               </div>
             ) : (
               <>
                 {coopState.roomCode && coopState.lanUrl ? (
                   <div className="rounded-xl bg-slate-900/65 border border-emerald-400/40 p-3 text-center space-y-2">
-                    <div className="hud-mono text-[10px] uppercase text-emerald-300">1-Scan Join QR</div>
-                    <QrCanvas value={coopState.lanUrl} size={190} />
-                    <div className="hud-mono text-2xl font-black tracking-[0.25em] text-amber-300">
+                    <div className="hud-mono text-[10px] uppercase text-emerald-300">Room Code</div>
+                    <div className="hud-mono text-3xl font-black tracking-[0.3em] text-amber-300">
                       {coopState.roomCode}
                     </div>
                     <p className="hud-mono text-[10px] text-slate-300 break-all">{coopState.lanUrl}</p>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(coopState.lanUrl!, 'Join URL')}
-                      className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] cursor-pointer"
-                    >
-                      Copy Join Link
-                    </button>
+                    <div className="flex justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyTextSafe(coopState.roomCode!).then((ok) =>
+                            setFeedback(ok ? `Code ${coopState.roomCode} copied!` : 'Copy failed')
+                          );
+                        }}
+                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold cursor-pointer"
+                      >
+                        Copy Code
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyTextSafe(coopState.lanUrl!).then((ok) =>
+                            setFeedback(ok ? 'Join link copied!' : 'Copy failed')
+                          );
+                        }}
+                        className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] cursor-pointer"
+                      >
+                        Copy Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowQr((v) => !v)}
+                        className="px-3 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-[11px] cursor-pointer"
+                      >
+                        {showQr ? 'Hide QR' : 'Show QR'}
+                      </button>
+                    </div>
+                    {showQr && <QrCanvas value={coopState.lanUrl} size={180} />}
                   </div>
                 ) : (
                   <button
@@ -374,7 +548,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                     onClick={() => void handleHostLan()}
                     className="w-full py-2.5 rounded-xl bg-emerald-500/85 hover:bg-emerald-400 text-slate-950 font-black text-xs tracking-wide cursor-pointer"
                   >
-                    Host New 4-Player LAN Room
+                    Create 4-Letter Room
                   </button>
                 )}
 
@@ -384,7 +558,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                     maxLength={4}
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="4-letter code (e.g. ABCD)"
+                    placeholder="Enter 4-letter code"
                     className="flex-1 rounded-xl bg-slate-950/80 border border-slate-600/70 px-3 py-2 hud-mono text-sm font-bold tracking-widest uppercase text-center"
                   />
                   <button
@@ -401,117 +575,6 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
           </div>
         )}
 
-        {/* Mode A: PC-Less Serverless Offline QR WebRTC */}
-        {tab === 'qr' && (
-          <div className="space-y-3">
-            <p className="text-[11px] text-slate-300">
-              Works 100% serverless over local Wi-Fi or a phone hotspot with <strong>zero internet</strong>. Host generates an Invite QR; Guest scans it and shows a Reply QR back.
-            </p>
-
-            {scanMode !== 'none' && (
-              <QrCameraScanner
-                onDecoded={(data) => {
-                  if (scanMode === 'hostReply') void handleHostAcceptReply(data);
-                  else void handleGuestAcceptInvite(data);
-                }}
-                onClose={() => setScanMode('none')}
-              />
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleCreateQrInvite()}
-                className="py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/60 text-xs font-bold text-emerald-100 cursor-pointer"
-              >
-                Host: New Invite QR
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setScanMode('guestInvite')}
-                className="py-2 rounded-xl bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/60 text-xs font-bold text-cyan-100 cursor-pointer"
-              >
-                Guest: Scan Invite
-              </button>
-            </div>
-
-            {hostInvite && (
-              <div className="rounded-xl bg-slate-900/70 border border-emerald-400/40 p-3 space-y-2.5 text-center">
-                <div className="hud-mono text-[10px] uppercase text-emerald-300 font-bold">
-                  Host Invite QR — Slot {hostInvite.slotIndex}
-                </div>
-                <QrCanvas value={hostInvite.token} size={210} />
-                <div className="flex justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(hostInvite.token, 'Invite code')}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] cursor-pointer"
-                  >
-                    Copy Code
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScanMode('hostReply')}
-                    className="px-2.5 py-1 rounded-lg bg-amber-500/30 hover:bg-amber-500/45 border border-amber-400/60 text-[11px] font-bold text-amber-100 cursor-pointer"
-                  >
-                    Scan Guest Reply
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {guestReplyToken && (
-              <div className="rounded-xl bg-slate-900/70 border border-cyan-400/40 p-3 space-y-2 text-center">
-                <div className="hud-mono text-[10px] uppercase text-cyan-300 font-bold">
-                  Guest Reply QR — Show to Host
-                </div>
-                <QrCanvas value={guestReplyToken} size={210} />
-                <button
-                  type="button"
-                  onClick={() => void handleCopy(guestReplyToken, 'Reply code')}
-                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] cursor-pointer"
-                >
-                  Copy Reply Code
-                </button>
-              </div>
-            )}
-
-            {/* Manual Copy/Paste Fallback */}
-            <div className="space-y-1.5 border-t border-slate-700/50 pt-2">
-              <span className="hud-mono text-[10px] uppercase text-slate-400">
-                Manual Paste Fallback (WW1: / WW0:)
-              </span>
-              <textarea
-                rows={2}
-                value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
-                placeholder="Paste WW1:... invite or reply code here"
-                className="w-full rounded-lg bg-slate-950/80 border border-slate-700 px-2 py-1.5 hud-mono text-[10px] text-slate-200"
-              />
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={!pasteText.trim() || !hostInvite || busy}
-                  onClick={() => void handleHostAcceptReply(pasteText)}
-                  className="flex-1 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 disabled:opacity-35 border border-amber-400/50 text-[11px] font-semibold cursor-pointer"
-                >
-                  Host: Accept Reply
-                </button>
-                <button
-                  type="button"
-                  disabled={!pasteText.trim() || busy}
-                  onClick={() => void handleGuestAcceptInvite(pasteText)}
-                  className="flex-1 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 disabled:opacity-35 border border-cyan-400/50 text-[11px] font-semibold cursor-pointer"
-                >
-                  Guest: Use Invite
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Squad Roster */}
         <div className="rounded-xl bg-slate-900/55 border border-slate-700/50 p-3 space-y-1.5">
           <div className="flex items-center justify-between">
@@ -523,6 +586,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                   coopManager?.leaveRoom();
                   setHostInvite(null);
                   setGuestReplyToken(null);
+                  setShowQr(false);
                 }}
                 className="text-[10px] text-red-300 hover:text-red-200 hud-mono cursor-pointer"
               >
@@ -533,7 +597,9 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
           <div className="space-y-1 hud-mono text-[11px]">
             <div className="flex justify-between text-emerald-200">
               <span>{coopState.callsign} (YOU)</span>
-              <span className="opacity-75">{coopState.role === 'host' ? 'HOST' : coopState.role === 'guest' ? 'GUEST' : 'SOLO'}</span>
+              <span className="opacity-75">
+                {coopState.role === 'host' ? 'HOST' : coopState.role === 'guest' ? 'GUEST' : 'SOLO'}
+              </span>
             </div>
             {coopState.peers.map((p) => (
               <div key={p.id} className="flex justify-between text-cyan-200">
