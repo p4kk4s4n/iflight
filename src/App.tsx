@@ -94,6 +94,22 @@ export function App() {
   );
   const [loginOpen, setLoginOpen] = useState<boolean>(initialIdentity.current.needsPrompt);
   const [coopOpen, setCoopOpen] = useState<boolean>(false);
+  const [initialJoinToken, setInitialJoinToken] = useState<string | null>(null);
+
+  // Detect 1-tap ?join=WW2:... share link on boot and clean URL bar
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const join = params.get('join');
+    if (join && /^WW[012]:/.test(join)) {
+      setInitialJoinToken(join);
+      setCoopOpen(true);
+      params.delete('join');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, []);
   const [telemetry, setTelemetry] = useState<FlightTelemetry | null>(null);
   const [progression, setProgression] = useState<ProgressionState>(() =>
     progressionRef.current.getState()
@@ -439,6 +455,8 @@ export function App() {
             open={coopOpen}
             coopState={coopState}
             coopManager={engineRef.current?.coopManager ?? null}
+            initialJoinToken={initialJoinToken}
+            onConsumedInitialJoin={() => setInitialJoinToken(null)}
             onClose={() => setCoopOpen(false)}
             onUpdateCallsign={(cs) => updateSettings({ callsign: cs })}
             onSetAiWingmen={handleSetAiWingmen}

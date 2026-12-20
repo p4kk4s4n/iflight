@@ -8,6 +8,8 @@ interface CoopLobbyProps {
   open: boolean;
   coopState: CoopState;
   coopManager: CoopManager | null;
+  initialJoinToken?: string | null;
+  onConsumedInitialJoin?: () => void;
   onClose: () => void;
   onUpdateCallsign: (callsign: string) => void;
   onSetAiWingmen: (count: number) => void;
@@ -62,6 +64,8 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
   open,
   coopState,
   coopManager,
+  initialJoinToken,
+  onConsumedInitialJoin,
   onClose,
   onUpdateCallsign,
   onSetAiWingmen,
@@ -85,8 +89,36 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
   }, [coopState.callsign]);
 
   useEffect(() => {
-    if (open && coopState.lanAvailable) setConnMode('lan');
-  }, [open, coopState.lanAvailable]);
+    if (open && coopState.lanAvailable && !initialJoinToken) setConnMode('lan');
+  }, [open, coopState.lanAvailable, initialJoinToken]);
+
+  // 1-Tap Auto-Join from ?join=WW2:... share link
+  useEffect(() => {
+    if (!open || !initialJoinToken || !coopManager) return;
+    setConnMode('direct');
+    setDirectRole('join');
+    setBusy(true);
+    setFeedback('Auto-importing Room Key from link…');
+    void coopManager
+      .guestQrCreateReply(initialJoinToken)
+      .then((reply) => {
+        setGuestReplyToken(reply);
+        setFeedback('Joined! Share or Copy your short Reply Key back to the Host.');
+      })
+      .catch((e) => {
+        setInviteInput(initialJoinToken);
+        setFeedback(e instanceof Error ? e.message : 'Could not auto-join link.');
+      })
+      .finally(() => {
+        setBusy(false);
+        onConsumedInitialJoin?.();
+      });
+  }, [open, initialJoinToken, coopManager, onConsumedInitialJoin]);
+
+  const buildJoinUrl = (token: string): string => {
+    if (typeof window === 'undefined') return token;
+    return `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(token)}`;
+  };
 
   if (!open) return null;
 
@@ -334,7 +366,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                   <div className="rounded-xl bg-slate-900/75 border border-emerald-400/40 p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="hud-mono text-[10px] uppercase text-emerald-300 font-bold">
-                        Room Key — Slot {hostInvite.slotIndex}
+                        Room Key — Slot {hostInvite.slotIndex} ({hostInvite.token.length} chars)
                       </span>
                       <button
                         type="button"
@@ -349,26 +381,36 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                       {hostInvite.token}
                     </div>
 
-                    <div className="flex gap-2">
-                      {canNativeShare && (
-                        <button
-                          type="button"
-                          onClick={() => void handleShareOrCopy(hostInvite.token, 'Room Key')}
-                          className="flex-1 py-1.5 rounded-lg bg-emerald-500/30 hover:bg-emerald-500/45 border border-emerald-400/60 text-[11px] font-bold text-emerald-100 cursor-pointer"
-                        >
-                          Share Key
-                        </button>
-                      )}
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
                           void copyTextSafe(hostInvite.token).then((ok) =>
-                            setFeedback(ok ? 'Room Key copied!' : 'Select and copy the key manually.')
+                            setFeedback(ok ? `Short Room Key (${hostInvite.token.length} chars) copied!` : 'Select and copy the key manually.')
                           );
                         }}
-                        className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold cursor-pointer"
+                        className="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold cursor-pointer"
                       >
                         Copy Key
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = buildJoinUrl(hostInvite.token);
+                          if (canNativeShare) {
+                            void navigator
+                              .share({ title: 'Join AetherWing Squad', url })
+                              .then(() => setFeedback('1-Tap Join Link shared!'))
+                              .catch(() => void handleShareOrCopy(url, 'Join Link'));
+                          } else {
+                            void copyTextSafe(url).then((ok) =>
+                              setFeedback(ok ? '1-Tap Join Link copied!' : 'Copy failed')
+                            );
+                          }
+                        }}
+                        className="py-1.5 rounded-lg bg-emerald-500/30 hover:bg-emerald-500/45 border border-emerald-400/60 text-[11px] font-bold text-emerald-100 cursor-pointer"
+                      >
+                        {canNativeShare ? 'Share Link' : 'Copy Link'}
                       </button>
                     </div>
 
@@ -392,7 +434,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                           type="text"
                           value={replyInput}
                           onChange={(e) => setReplyInput(e.target.value)}
-                          placeholder="Paste WW1:... reply key"
+                          placeholder="Paste WW2:... reply key"
                           className="flex-1 min-w-0 rounded-lg bg-slate-950/85 border border-slate-600 px-2.5 py-1.5 hud-mono text-[10px] text-white"
                         />
                         <button
@@ -427,7 +469,7 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                     rows={2}
                     value={inviteInput}
                     onChange={(e) => setInviteInput(e.target.value)}
-                    placeholder="Paste WW1:... Room Key from Host (sent via AirDrop / Nearby Share / SMS)"
+                    placeholder="Paste WW2:... Room Key or ?join=... link from Host"
                     className="w-full rounded-lg bg-slate-950/85 border border-slate-600 px-2.5 py-1.5 hud-mono text-[10px] text-white"
                   />
                   <button

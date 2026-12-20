@@ -67,7 +67,186 @@ export function restoreSdpEndings(compact: string): string {
   return compact.replace(/\r\n/g, '\n').split('\n').filter(Boolean).join('\r\n') + '\r\n';
 }
 
+/**
+ * Extracts a WW2:/WW1:/WW0: token whether pasted raw or inside a ?join=... share URL.
+ */
+export function extractSignalToken(input: string): string {
+  const trimmed = input.trim();
+  const urlMatch = trimmed.match(/[?&]join=(WW[012]:[A-Za-z0-9\-_]+)/);
+  if (urlMatch) return urlMatch[1];
+  const rawMatch = trimmed.match(/(WW[012]:[A-Za-z0-9\-_]+)/);
+  if (rawMatch) return rawMatch[1];
+  return trimmed;
+}
+
+function parseHexBytes(hexStr: string): Uint8Array | null {
+  const clean = hexStr.replace(/[:\-\s]/g, '');
+  if (clean.length % 2 !== 0) return null;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    const v = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    if (!Number.isFinite(v)) return null;
+    out[i] = v;
+  }
+  return out;
+}
+
+function toHexColon(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).toUpperCase().padStart(2, '0')).join(':');
+}
+
+function toUuidString(bytes: Uint8Array): string {
+  const h = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * Packs WebRTC DataChannel SDP into ~68-82 raw bytes (WW2: ~92-110 chars base64url, ~4x shorter than WW1:).
+ */
+export function encodeBinarySdp(type: 'o' | 'a', rawSdp: string): Uint8Array | null {
+  const lines = rawSdp.replace(/\r\n/g, '\n').split('\n');
+  let ufrag = '';
+  let pwd = '';
+  let fpHex = '';
+  const cands: { host: string; port: number; score: number }[] = [];
+
+  for (const line of lines) {
+    if (line.startsWith('a=ice-ufrag:')) ufrag = line.slice(12).trim();
+    else if (line.startsWith('a=ice-pwd:')) pwd = line.slice(10).trim();
+    else if (line.startsWith('a=fingerprint:sha-256 ')) fpHex = line.slice(22).trim();
+    else if (line.startsWith('a=candidate:')) {
+      if (!line.includes(' typ host')) continue;
+      const parts = line.slice(12).trim().split(/\s+/);
+      // foundation component proto priority ip port typ host
+      if (parts.length < 8) continue;
+      const proto = parts[2].toLowerCase();
+      if (proto !== 'udp') continue;
+      const host = parts[4];
+      const port = Number.parseInt(parts[5], 10);
+      if (!Number.isFinite(port) || port <= 0 || port > 65535) continue;
+      if (host.includes('fe80:')) continue;
+      let score = 0;
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) score = 100;
+      else if (host.endsWith('.local')) score = 60;
+      else score = 10;
+      cands.push({ host, port, score });
+    }
+  }
+
+  if (!ufrag || !pwd || !fpHex) return null;
+  const fpBytes = parseHexBytes(fpHex);
+  if (!fpBytes || fpBytes.length !== 32) return null;
+
+  const enc = new TextEncoder();
+  const ufragB = enc.encode(ufrag);
+  const pwdB = enc.encode(pwd);
+  if (ufragB.length > 255 || pwdB.length > 255) return null;
+
+  cands.sort((a, b) => b.score - a.score);
+  const top = cands.slice(0, 2);
+
+  const chunks: number[] = [];
+  chunks.push((type === 'a' ? 1 : 0) | ((top.length & 0x07) << 1));
+  for (let i = 0; i < 32; i++) chunks.push(fpBytes[i]);
+  chunks.push(ufragB.length);
+  for (const b of ufragB) chunks.push(b);
+  chunks.push(pwdB.length);
+  for (const b of pwdB) chunks.push(b);
+
+  for (const c of top) {
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(c.host)) {
+      const oct = c.host.split('.').map((n) => Number.parseInt(n, 10));
+      chunks.push(1, oct[0] & 255, oct[1] & 255, oct[2] & 255, oct[3] & 255);
+    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local$/i.test(c.host)) {
+      const uuidB = parseHexBytes(c.host.slice(0, -6));
+      if (uuidB && uuidB.length === 16) {
+        chunks.push(2);
+        for (const b of uuidB) chunks.push(b);
+      } else {
+        const hb = enc.encode(c.host);
+        chunks.push(3, hb.length);
+        for (const b of hb) chunks.push(b);
+      }
+    } else {
+      const hb = enc.encode(c.host);
+      if (hb.length > 255) continue;
+      chunks.push(3, hb.length);
+      for (const b of hb) chunks.push(b);
+    }
+    chunks.push((c.port >> 8) & 255, c.port & 255);
+  }
+
+  return new Uint8Array(chunks);
+}
+
+export function decodeBinarySdp(bytes: Uint8Array): { t: 'o' | 'a'; s: string } {
+  if (bytes.length < 36) throw new Error('Truncated WW2 room key');
+  let off = 0;
+  const flags = bytes[off++];
+  const t: 'o' | 'a' = (flags & 1) === 1 ? 'a' : 'o';
+  const candCount = (flags >> 1) & 0x07;
+
+  const fp = bytes.slice(off, off + 32);
+  off += 32;
+
+  const dec = new TextDecoder();
+  const uLen = bytes[off++];
+  const ufrag = dec.decode(bytes.slice(off, off + uLen));
+  off += uLen;
+
+  const pLen = bytes[off++];
+  const pwd = dec.decode(bytes.slice(off, off + pLen));
+  off += pLen;
+
+  const candLines: string[] = [];
+  for (let i = 0; i < candCount && off < bytes.length; i++) {
+    const kind = bytes[off++];
+    let host = '';
+    if (kind === 1) {
+      host = `${bytes[off]}.${bytes[off + 1]}.${bytes[off + 2]}.${bytes[off + 3]}`;
+      off += 4;
+    } else if (kind === 2) {
+      host = `${toUuidString(bytes.slice(off, off + 16))}.local`;
+      off += 16;
+    } else if (kind === 3) {
+      const hLen = bytes[off++];
+      host = dec.decode(bytes.slice(off, off + hLen));
+      off += hLen;
+    } else {
+      throw new Error('Unknown WW2 candidate type');
+    }
+    const port = (bytes[off] << 8) | bytes[off + 1];
+    off += 2;
+    const priority = 2122260223 - i * 1000;
+    candLines.push(`a=candidate:${i + 1} 1 udp ${priority} ${host} ${port} typ host`);
+  }
+
+  const sdpLines = [
+    'v=0',
+    'o=- 0 2 IN IP4 127.0.0.1',
+    's=-',
+    't=0 0',
+    'a=group:BUNDLE 0',
+    'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+    'c=IN IP4 0.0.0.0',
+    `a=ice-ufrag:${ufrag}`,
+    `a=ice-pwd:${pwd}`,
+    `a=fingerprint:sha-256 ${toHexColon(fp)}`,
+    `a=setup:${t === 'o' ? 'actpass' : 'active'}`,
+    'a=mid:0',
+    'a=sctp-port:5000',
+    ...candLines,
+  ];
+  return { t, s: sdpLines.join('\r\n') + '\r\n' };
+}
+
 export async function encodeSignalToken(payload: { t: 'o' | 'a'; s: string; k: string }): Promise<string> {
+  // Prefer ultra-compact binary WW2: format (~92-110 chars, ~4x shorter than WW1:)
+  const bin = encodeBinarySdp(payload.t, payload.s);
+  if (bin) {
+    return `WW2:${toBase64Url(bin)}`;
+  }
+
   const json = JSON.stringify({ t: payload.t, k: payload.k, s: compactLanSdp(payload.s) });
   const rawBytes = new TextEncoder().encode(json);
 
@@ -89,9 +268,15 @@ export async function encodeSignalToken(payload: { t: 'o' | 'a'; s: string; k: s
 }
 
 export async function decodeSignalToken(token: string): Promise<{ t: 'o' | 'a'; s: string; k: string }> {
-  const trimmed = token.trim();
-  let jsonBytes: Uint8Array;
+  const trimmed = extractSignalToken(token);
 
+  if (trimmed.startsWith('WW2:')) {
+    const raw = fromBase64Url(trimmed.slice(4));
+    const decoded = decodeBinarySdp(raw);
+    return { t: decoded.t, k: 'ww2', s: decoded.s };
+  }
+
+  let jsonBytes: Uint8Array;
   if (trimmed.startsWith('WW1:')) {
     const comp = fromBase64Url(trimmed.slice(4));
     const copy = new Uint8Array(comp.length);
@@ -102,7 +287,7 @@ export async function decodeSignalToken(token: string): Promise<{ t: 'o' | 'a'; 
   } else if (trimmed.startsWith('WW0:')) {
     jsonBytes = fromBase64Url(trimmed.slice(4));
   } else {
-    throw new Error('Invalid offline co-op token (expected WW1: or WW0:)');
+    throw new Error('Invalid room key (expected WW2:, WW1:, or WW0:)');
   }
 
   const parsed = JSON.parse(new TextDecoder().decode(jsonBytes)) as { t?: string; s?: string; k?: string };

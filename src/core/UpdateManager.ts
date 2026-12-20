@@ -1,6 +1,6 @@
 import type { AppVersionManifest, UpdateInstallMode, UpdateState } from '../types/sim';
 
-export const APP_VERSION = '2.1.1';
+export const APP_VERSION = '2.1.2';
 const STORAGE_KEY_AUTO = 'aetherwing.autoUpdateEnabled';
 const STORAGE_KEY_MODE = 'aetherwing.updateInstallMode';
 const CHECK_INTERVAL_MS = 20 * 60 * 1000;
