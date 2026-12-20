@@ -108,16 +108,18 @@ export function encodeBinarySdp(type: 'o' | 'a', rawSdp: string): Uint8Array | n
   let ufrag = '';
   let pwd = '';
   let fpHex = '';
-  const cands: { host: string; port: number; score: number }[] = [];
+  const cands: { host: string; port: number; kind: 'host' | 'srflx'; score: number }[] = [];
 
   for (const line of lines) {
     if (line.startsWith('a=ice-ufrag:')) ufrag = line.slice(12).trim();
     else if (line.startsWith('a=ice-pwd:')) pwd = line.slice(10).trim();
     else if (line.startsWith('a=fingerprint:sha-256 ')) fpHex = line.slice(22).trim();
     else if (line.startsWith('a=candidate:')) {
-      if (!line.includes(' typ host')) continue;
+      const isHost = line.includes(' typ host');
+      const isSrflx = line.includes(' typ srflx');
+      if (!isHost && !isSrflx) continue;
       const parts = line.slice(12).trim().split(/\s+/);
-      // foundation component proto priority ip port typ host
+      // foundation component proto priority ip port typ host|srflx
       if (parts.length < 8) continue;
       const proto = parts[2].toLowerCase();
       if (proto !== 'udp') continue;
@@ -125,11 +127,14 @@ export function encodeBinarySdp(type: 'o' | 'a', rawSdp: string): Uint8Array | n
       const port = Number.parseInt(parts[5], 10);
       if (!Number.isFinite(port) || port <= 0 || port > 65535) continue;
       if (host.includes('fe80:')) continue;
+      const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
       let score = 0;
-      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) score = 100;
-      else if (host.endsWith('.local')) score = 60;
-      else score = 10;
-      cands.push({ host, port, score });
+      if (isHost && isIpv4) score = 110;
+      else if (isSrflx && isIpv4) score = 95;
+      else if (isHost && host.endsWith('.local')) score = 70;
+      else if (isHost) score = 20;
+      else continue;
+      cands.push({ host, port, kind: isSrflx ? 'srflx' : 'host', score });
     }
   }
 
@@ -142,8 +147,17 @@ export function encodeBinarySdp(type: 'o' | 'a', rawSdp: string): Uint8Array | n
   const pwdB = enc.encode(pwd);
   if (ufragB.length > 255 || pwdB.length > 255) return null;
 
+  // Deduplicate identical host:port pairs & keep top 3 (IPv4 host > srflx > .local mDNS)
   cands.sort((a, b) => b.score - a.score);
-  const top = cands.slice(0, 2);
+  const seen = new Set<string>();
+  const top: typeof cands = [];
+  for (const c of cands) {
+    const k = `${c.kind}:${c.host}:${c.port}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    top.push(c);
+    if (top.length >= 3) break;
+  }
 
   const chunks: number[] = [];
   chunks.push((type === 'a' ? 1 : 0) | ((top.length & 0x07) << 1));
@@ -156,7 +170,7 @@ export function encodeBinarySdp(type: 'o' | 'a', rawSdp: string): Uint8Array | n
   for (const c of top) {
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(c.host)) {
       const oct = c.host.split('.').map((n) => Number.parseInt(n, 10));
-      chunks.push(1, oct[0] & 255, oct[1] & 255, oct[2] & 255, oct[3] & 255);
+      chunks.push(c.kind === 'srflx' ? 4 : 1, oct[0] & 255, oct[1] & 255, oct[2] & 255, oct[3] & 255);
     } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local$/i.test(c.host)) {
       const uuidB = parseHexBytes(c.host.slice(0, -6));
       if (uuidB && uuidB.length === 16) {
@@ -202,8 +216,10 @@ export function decodeBinarySdp(bytes: Uint8Array): { t: 'o' | 'a'; s: string } 
   for (let i = 0; i < candCount && off < bytes.length; i++) {
     const kind = bytes[off++];
     let host = '';
-    if (kind === 1) {
+    let isSrflx = false;
+    if (kind === 1 || kind === 4) {
       host = `${bytes[off]}.${bytes[off + 1]}.${bytes[off + 2]}.${bytes[off + 3]}`;
+      isSrflx = kind === 4;
       off += 4;
     } else if (kind === 2) {
       host = `${toUuidString(bytes.slice(off, off + 16))}.local`;
@@ -217,8 +233,12 @@ export function decodeBinarySdp(bytes: Uint8Array): { t: 'o' | 'a'; s: string } 
     }
     const port = (bytes[off] << 8) | bytes[off + 1];
     off += 2;
-    const priority = 2122260223 - i * 1000;
-    candLines.push(`a=candidate:${i + 1} 1 udp ${priority} ${host} ${port} typ host`);
+    const priority = (isSrflx ? 1686052607 : 2122260223) - i * 1000;
+    candLines.push(
+      isSrflx
+        ? `a=candidate:${i + 1} 1 udp ${priority} ${host} ${port} typ srflx raddr 0.0.0.0 rport 0`
+        : `a=candidate:${i + 1} 1 udp ${priority} ${host} ${port} typ host`
+    );
   }
 
   const sdpLines = [
@@ -235,7 +255,9 @@ export function decodeBinarySdp(bytes: Uint8Array): { t: 'o' | 'a'; s: string } 
     `a=setup:${t === 'o' ? 'actpass' : 'active'}`,
     'a=mid:0',
     'a=sctp-port:5000',
+    'a=max-message-size:262144',
     ...candLines,
+    'a=end-of-candidates',
   ];
   return { t, s: sdpLines.join('\r\n') + '\r\n' };
 }
@@ -331,6 +353,10 @@ export function waitForLanIceGathering(pc: RTCPeerConnection): Promise<void> {
   });
 }
 
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+};
+
 export interface HostSlot {
   slotIndex: number; // 2..4
   pc: RTCPeerConnection;
@@ -343,9 +369,12 @@ export interface HostSlot {
 export class OfflineQrRtcHost {
   public readonly slots: HostSlot[] = [];
   private readonly onMessage: (slotIndex: number, raw: string) => void;
-  private readonly onStatusChange: () => void;
+  private readonly onStatusChange: (iceState?: RTCIceConnectionState) => void;
 
-  constructor(onMessage: (slotIndex: number, raw: string) => void, onStatusChange: () => void) {
+  constructor(
+    onMessage: (slotIndex: number, raw: string) => void,
+    onStatusChange: (iceState?: RTCIceConnectionState) => void
+  ) {
     this.onMessage = onMessage;
     this.onStatusChange = onStatusChange;
   }
@@ -356,7 +385,7 @@ export class OfflineQrRtcHost {
     while (usedSlots.has(slotIndex) && slotIndex <= 4) slotIndex++;
     if (slotIndex > 4) throw new Error('All 4 co-op slots are occupied');
 
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection(RTC_CONFIG);
     const dc = pc.createDataChannel('aetherwing', { ordered: false, maxRetransmits: 0 });
     const slot: HostSlot = {
       slotIndex,
@@ -367,13 +396,16 @@ export class OfflineQrRtcHost {
       peerId: null,
     };
 
+    pc.oniceconnectionstatechange = () => {
+      this.onStatusChange(pc.iceConnectionState);
+    };
     dc.onopen = () => {
       slot.status = 'connected';
-      this.onStatusChange();
+      this.onStatusChange('connected');
     };
     dc.onclose = () => {
       slot.status = 'closed';
-      this.onStatusChange();
+      this.onStatusChange('closed');
     };
     dc.onmessage = (ev) => {
       if (typeof ev.data === 'string') this.onMessage(slot.slotIndex, ev.data);
@@ -431,9 +463,12 @@ export class OfflineQrRtcGuest {
   private dc: RTCDataChannel | null = null;
   private connected = false;
   private readonly onMessage: (raw: string) => void;
-  private readonly onStatusChange: (connected: boolean) => void;
+  private readonly onStatusChange: (connected: boolean, iceState?: RTCIceConnectionState) => void;
 
-  constructor(onMessage: (raw: string) => void, onStatusChange: (connected: boolean) => void) {
+  constructor(
+    onMessage: (raw: string) => void,
+    onStatusChange: (connected: boolean, iceState?: RTCIceConnectionState) => void
+  ) {
     this.onMessage = onMessage;
     this.onStatusChange = onStatusChange;
   }
@@ -443,19 +478,22 @@ export class OfflineQrRtcGuest {
     const decoded = await decodeSignalToken(inviteToken);
     if (decoded.t !== 'o') throw new Error('Expected Host Invite token (offer)');
 
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection(RTC_CONFIG);
     this.pc = pc;
 
+    pc.oniceconnectionstatechange = () => {
+      this.onStatusChange(this.connected, pc.iceConnectionState);
+    };
     pc.ondatachannel = (ev) => {
       const dc = ev.channel;
       this.dc = dc;
       dc.onopen = () => {
         this.connected = true;
-        this.onStatusChange(true);
+        this.onStatusChange(true, 'connected');
       };
       dc.onclose = () => {
         this.connected = false;
-        this.onStatusChange(false);
+        this.onStatusChange(false, 'closed');
       };
       dc.onmessage = (m) => {
         if (typeof m.data === 'string') this.onMessage(m.data);

@@ -60,16 +60,19 @@ describe('OfflineQrRtc SDP & Binary WW2 Token Codec', () => {
   it('packs SDP into ultra-short binary WW2: key (< 130 chars) and roundtrips IPv4 + mDNS UUID', async () => {
     const token = await encodeSignalToken({ t: 'o', k: 'slot2', s: SAMPLE_SDP });
     expect(token.startsWith('WW2:')).toBe(true);
-    expect(token.length).toBeLessThan(130);
+    expect(token.length).toBeLessThan(145);
 
     const decoded = await decodeSignalToken(token);
     expect(decoded.t).toBe('o');
     expect(decoded.s).toContain('192.168.1.42 54321');
+    expect(decoded.s).toContain('203.0.113.5 54323 typ srflx');
     expect(decoded.s).toContain('12345678-1234-4321-8123-123456789abc.local 54324');
     expect(decoded.s).toContain(`a=fingerprint:sha-256 ${SAMPLE_FP}`);
     expect(decoded.s).toContain('a=ice-ufrag:abcd');
     expect(decoded.s).toContain('a=ice-pwd:abcdefghijklmnopqrstuvwx');
     expect(decoded.s).toContain('a=setup:actpass');
+    expect(decoded.s).toContain('a=max-message-size:262144');
+    expect(decoded.s).toContain('a=end-of-candidates');
 
     // Answer uses setup:active and extracts cleanly from ?join= share link
     const ansToken = await encodeSignalToken({ t: 'a', k: 'slot2', s: SAMPLE_SDP });

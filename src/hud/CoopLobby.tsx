@@ -178,13 +178,14 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
     }
   };
 
-  const handleHostConnectReply = async () => {
-    if (!coopManager || !hostInvite || !replyInput.trim()) return;
+  const handleHostConnectReply = async (tokenOverride?: string) => {
+    const raw = (tokenOverride ?? replyInput).trim();
+    if (!coopManager || !hostInvite || !raw) return;
     setBusy(true);
     setFeedback(null);
     try {
-      await coopManager.hostQrAcceptReply(hostInvite.slotIndex, replyInput.trim());
-      setFeedback(`Slot ${hostInvite.slotIndex} connected!`);
+      await coopManager.hostQrAcceptReply(hostInvite.slotIndex, raw);
+      setFeedback(`Pairing Slot ${hostInvite.slotIndex} (ICE checking)…`);
       setReplyInput('');
     } catch (e) {
       setFeedback(e instanceof Error ? e.message : 'Invalid Reply Key');
@@ -296,6 +297,22 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Connected Squad Success Banner */}
+        {coopState.connectedCount > 1 && (
+          <div className="rounded-xl bg-emerald-500/20 border border-emerald-400/70 px-3 py-2 flex items-center justify-between">
+            <span className="hud-mono text-xs font-black text-emerald-200">
+              ✓ Squad Connected ({coopState.connectedCount}/{MAX_PARTY_SIZE} pilots)
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-2.5 py-1 rounded-lg bg-emerald-500/85 hover:bg-emerald-400 text-slate-950 font-black text-[11px] cursor-pointer"
+            >
+              Fly!
+            </button>
+          </div>
+        )}
 
         {/* Mode Switcher */}
         <div className="grid grid-cols-2 gap-1.5 bg-slate-950/60 p-1 rounded-xl border border-slate-700/50">
@@ -423,10 +440,24 @@ export const CoopLobby: React.FC<CoopLobbyProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={() => void handlePaste(setReplyInput)}
+                          onClick={() => {
+                            void readClipboardSafe().then((txt) => {
+                              if (txt) {
+                                const cleaned = txt.trim();
+                                setReplyInput(cleaned);
+                                if (/WW[012]:/.test(cleaned)) {
+                                  void handleHostConnectReply(cleaned);
+                                } else {
+                                  setFeedback('Pasted from clipboard.');
+                                }
+                              } else {
+                                setFeedback('Long-press or Ctrl+V inside the box to paste.');
+                              }
+                            });
+                          }}
                           className="hud-mono text-[10px] text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
                         >
-                          Paste
+                          Paste &amp; Connect
                         </button>
                       </div>
                       <div className="flex gap-2">

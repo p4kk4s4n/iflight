@@ -168,10 +168,21 @@ export class CoopManager {
       this.leaveRoom();
       this.qrHost = new OfflineQrRtcHost(
         (_slot, raw) => this.handleRawJson(raw, true),
-        () => {
+        (iceState) => {
           const count = 1 + (this.qrHost?.getConnectedCount() ?? 0);
           this.state.connectedCount = count;
-          this.state.statusText = count > 1 ? `QR Host connected (${count}/4)` : 'Waiting for guest QR reply…';
+          if (count > 1) {
+            this.state.statusText = `Connected (${count}/4 pilots)!`;
+            this.state.error = null;
+          } else if (iceState === 'checking') {
+            this.state.statusText = 'ICE checking direct Wi-Fi…';
+            this.state.error = null;
+          } else if (iceState === 'failed') {
+            this.state.statusText = 'P2P connection failed';
+            this.state.error = 'Wi-Fi router blocked direct P2P — try a Phone Hotspot or PC LAN Host.';
+          } else {
+            this.state.statusText = 'Waiting for wingman Reply Key…';
+          }
           const clamped = clampAiWingmen(this.state.aiWingmenCount, count);
           if (clamped !== this.state.aiWingmenCount) {
             this.state.aiWingmenCount = clamped;
@@ -202,9 +213,20 @@ export class CoopManager {
     this.leaveRoom();
     this.qrGuest = new OfflineQrRtcGuest(
       (raw) => this.handleRawJson(raw, false),
-      (connected) => {
+      (connected, iceState) => {
         this.state.connectedCount = connected ? 2 : 1;
-        this.state.statusText = connected ? 'Connected to Wi-Fi Host!' : 'Disconnected';
+        if (connected) {
+          this.state.statusText = 'Connected (2/4 pilots)!';
+          this.state.error = null;
+        } else if (iceState === 'checking') {
+          this.state.statusText = 'ICE checking direct Wi-Fi…';
+          this.state.error = null;
+        } else if (iceState === 'failed') {
+          this.state.statusText = 'P2P connection failed';
+          this.state.error = 'Wi-Fi router blocked direct P2P — try a Phone Hotspot or PC LAN Host.';
+        } else {
+          this.state.statusText = 'Waiting for Host to accept Reply Key…';
+        }
         if (connected) {
           const clamped = clampAiWingmen(this.state.aiWingmenCount, 2);
           if (clamped !== this.state.aiWingmenCount) {
