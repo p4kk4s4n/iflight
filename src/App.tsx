@@ -42,11 +42,15 @@ function createInitialSettings(callsign: string): SimSettings {
     aircraftId: 'bush',
     skinId: 'standard',
     gameMode: 'free',
+    courseCircuit: 'valley',
     difficulty: 'veteran',
     aiWingmenCount: 0,
     selectedSecondaryWeapon: {
       bush: 'bush_rockets',
+      seaplane: 'seaplane_torpedo',
+      heli: 'heli_hydra',
       fighter: 'fighter_aim9',
+      bomber: 'bomber_carpet',
       alien: 'alien_beam',
     },
     mobileControls: 'auto',
@@ -262,6 +266,7 @@ export function App() {
   const handleTouchInput = useCallback(
     (patch: {
       pitch?: number;
+      pitchShift?: number;
       roll?: number;
       rudder?: number;
       throttle?: number;
@@ -373,6 +378,8 @@ export function App() {
             mode={settings.mobileControls}
             tiltSteer={settings.tiltSteer}
             throttlePct={telemetry?.throttlePct ?? 0}
+            isHelicopter={telemetry?.isHelicopter ?? false}
+            autoHover={telemetry?.autoHover ?? true}
             hasRetractableGear={telemetry?.hasRetractableGear ?? false}
             gearTarget={telemetry?.gearTarget ?? 1}
             secondaryCooldownPct={telemetry?.secondaryCooldownPct ?? 0}

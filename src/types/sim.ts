@@ -1,19 +1,38 @@
 export type QualityPreset = 'balanced' | 'high' | 'ultra';
 export type TimeOfDayPreset = 'dawn' | 'noon' | 'sunset' | 'twilight';
 export type CameraMode = 'chase' | 'cockpit' | 'orbit';
-export type SpawnPreset = 'runway09' | 'finalApproach' | 'freeFlight' | 'alpineLake' | 'highlandRidge';
+export type SpawnPreset =
+  | 'runway09'
+  | 'finalApproach'
+  | 'freeFlight'
+  | 'alpineLake'
+  | 'highlandRidge'
+  | 'emeraldWater'
+  | 'courseStart';
 export type WindLevel = 'calm' | 'breeze' | 'gusty';
 export type SurfaceType = 'asphalt' | 'gravel' | 'grass' | 'water';
 export type FlapsStage = 0 | 1 | 2;
 export type UpdateInstallMode = 'idle' | 'next-load';
-export type AircraftId = 'bush' | 'fighter' | 'alien';
+export type AircraftId = 'bush' | 'fighter' | 'alien' | 'seaplane' | 'heli' | 'bomber';
 export type EngineState = 'off' | 'starting' | 'running' | 'shutting_down';
 export type ExplosionKind = 'standard' | 'incendiary' | 'sonic' | 'water';
 export type HangarPhase = 'idle' | 'opening' | 'taxiing' | 'parking' | 'closing' | 'stored';
-export type GameMode = 'free' | 'survivor';
+export type GameMode = 'free' | 'survivor' | 'course';
+export type CourseCircuitId = 'valley' | 'fjord' | 'alpine';
 export type Difficulty = 'rookie' | 'veteran' | 'ace';
 export type SkinId = 'standard' | 'stealth' | 'crimson' | 'arctic' | 'usa' | 'uk' | 'japan' | 'nordic';
 export type MobileControlsMode = 'auto' | 'on' | 'off';
+
+export interface CourseRingMarker {
+  index: number;
+  total: number;
+  xPct: number;
+  yPct: number;
+  onScreen: boolean;
+  distanceKm: number;
+  edgeAngleDeg: number;
+  isFinish: boolean;
+}
 
 export interface RunwayScreenMarker {
   id: string;
@@ -80,6 +99,7 @@ export interface ProgressionState {
   unlockedWeapons: string[];
   bestSurvivorWave: number;
   bestScore: number;
+  bestCourseTimeSec: number | null;
   sandboxUnlockAll: boolean;
 }
 
@@ -183,6 +203,7 @@ export interface SimSettings {
   aircraftId: AircraftId;
   skinId: SkinId;
   gameMode: GameMode;
+  courseCircuit: CourseCircuitId;
   difficulty: Difficulty;
   aiWingmenCount: number;
   selectedSecondaryWeapon: Record<AircraftId, string>;
@@ -268,6 +289,16 @@ export interface FlightTelemetry {
   squadMarkers: SquadCalloutMarker[];
   combatBanner: string | null;
   incomingWarning: boolean;
+  isHelicopter: boolean;
+  autoHover: boolean;
+  onWater: boolean;
+  courseActive: boolean;
+  courseName: string;
+  courseRingIndex: number;
+  courseRingTotal: number;
+  courseCombo: number;
+  courseElapsedSec: number;
+  courseNextRingMarker: CourseRingMarker | null;
   engineState: EngineState;
   engineSpoolPct: number;
   mach: number;

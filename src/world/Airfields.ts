@@ -13,10 +13,115 @@ export const SEED_PRESETS: readonly { label: string; seed: number }[] = [
 ];
 
 export const ALPINE_LAKE_CENTER = {
-  x: 3880,
+  x: 3920,
   z: -3480,
-  radius: 720,
+  radius: 1050,
 } as const;
+
+export interface WaterRunwayDef {
+  id: string;
+  name: string;
+  shortName: string;
+  cx: number;
+  cz: number;
+  headingDeg: number;
+  length: number;
+  width: number;
+}
+
+export const WATER_RUNWAYS: readonly WaterRunwayDef[] = [
+  {
+    id: 'EFJW',
+    name: 'Emerald Fjord Waterway',
+    shortName: 'FJORD',
+    cx: 950,
+    cz: 1950,
+    headingDeg: 90,
+    length: 2400,
+    width: 260,
+  },
+  {
+    id: 'ALKL',
+    name: 'Alpine Mirror Lake',
+    shortName: 'MIRROR',
+    cx: 3920,
+    cz: -3480,
+    headingDeg: 50,
+    length: 1800,
+    width: 340,
+  },
+  {
+    id: 'SLVR',
+    name: 'Silver River Strait',
+    shortName: 'SILVER',
+    cx: -2100,
+    cz: -1750,
+    headingDeg: 15,
+    length: 2800,
+    width: 230,
+  },
+];
+
+interface WaterRunwayFrame {
+  def: WaterRunwayDef;
+  fx: number;
+  fz: number;
+  rx: number;
+  rz: number;
+  halfLen: number;
+  halfWid: number;
+}
+
+const WATER_RUNWAY_FRAMES: readonly WaterRunwayFrame[] = WATER_RUNWAYS.map((def) => {
+  const rad = (def.headingDeg * Math.PI) / 180;
+  const fx = Math.sin(rad);
+  const fz = -Math.cos(rad);
+  return {
+    def,
+    fx,
+    fz,
+    rx: -fz,
+    rz: fx,
+    halfLen: def.length * 0.5,
+    halfWid: def.width * 0.5,
+  };
+});
+
+export function evaluateWaterwayCarve(wx: number, wz: number): { bankMask: number; bedMask: number } {
+  let bankMask = 0;
+  let bedMask = 0;
+  for (let i = 0; i < WATER_RUNWAY_FRAMES.length; i++) {
+    const f = WATER_RUNWAY_FRAMES[i];
+    const dx = wx - f.def.cx;
+    const dz = wz - f.def.cz;
+    const along = Math.abs(dx * f.fx + dz * f.fz);
+    const cross = Math.abs(dx * f.rx + dz * f.rz);
+    if (along > f.halfLen + 450 || cross > f.halfWid + 340) continue;
+
+    const ex = Math.max(0, along - (f.halfLen + 90));
+    const ez = Math.max(0, cross - (f.halfWid * 0.85));
+    const dist = Math.hypot(ex, ez);
+    const bMask = 1 - smoothstep01((dist - 10) / 240);
+    const cMask = 1 - smoothstep01(Math.hypot(Math.max(0, along - f.halfLen), Math.max(0, cross - f.halfWid * 0.58)) / 85);
+    if (bMask > bankMask) bankMask = bMask;
+    if (cMask > bedMask) bedMask = cMask;
+  }
+  return { bankMask, bedMask };
+}
+
+export function getWaterRunwayAt(wx: number, wz: number): WaterRunwayDef | null {
+  for (let i = 0; i < WATER_RUNWAY_FRAMES.length; i++) {
+    const f = WATER_RUNWAY_FRAMES[i];
+    const dx = wx - f.def.cx;
+    const dz = wz - f.def.cz;
+    const along = Math.abs(dx * f.fx + dz * f.fz);
+    const cross = Math.abs(dx * f.rx + dz * f.rz);
+    if (along <= f.halfLen + 60 && cross <= f.halfWid * 0.65) {
+      return f.def;
+    }
+  }
+  return null;
+}
 
 export const AIRFIELDS: readonly AirfieldDef[] = [
   {
@@ -226,6 +331,17 @@ export function isInsideAirfieldExclusion(wx: number, wz: number): boolean {
 
     // Extra pier clearance corridor for Alpine Lake Strip
     if (f.def.hasPier && cross > 0 && cross < 260 && absAlong < 140) {
+      return true;
+    }
+  }
+
+  for (let i = 0; i < WATER_RUNWAY_FRAMES.length; i++) {
+    const f = WATER_RUNWAY_FRAMES[i];
+    const dx = wx - f.def.cx;
+    const dz = wz - f.def.cz;
+    const along = Math.abs(dx * f.fx + dz * f.fz);
+    const cross = Math.abs(dx * f.rx + dz * f.rz);
+    if (along <= f.halfLen + 900 && cross <= f.halfWid * 0.68) {
       return true;
     }
   }

@@ -32,6 +32,27 @@ export class SoundEngine {
   private alienShimmerGain: GainNode | null = null;
   private alienLfo: OscillatorNode | null = null;
 
+  // Seaplane twin-prop harmonic bus + water-spray noise
+  private seaGain: GainNode | null = null;
+  private seaOscA: OscillatorNode | null = null;
+  private seaOscB: OscillatorNode | null = null;
+  private seaFilter: BiquadFilterNode | null = null;
+  private seaSprayGain: GainNode | null = null;
+
+  // Helicopter main-rotor blade-slap + turboshaft whine bus
+  private heliGain: GainNode | null = null;
+  private heliSlapFilter: BiquadFilterNode | null = null;
+  private heliSlapGain: GainNode | null = null;
+  private heliLfo: OscillatorNode | null = null;
+  private heliWhineOsc: OscillatorNode | null = null;
+
+  // Heavy Bomber 4-engine deep rumble bus
+  private bomberGain: GainNode | null = null;
+  private bomberOscA: OscillatorNode | null = null;
+  private bomberOscB: OscillatorNode | null = null;
+  private bomberSub: OscillatorNode | null = null;
+  private bomberRoarFilter: BiquadFilterNode | null = null;
+
   // Shared wind / turbulence / flap bus
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
@@ -255,6 +276,155 @@ export class SoundEngine {
     this.alienLfo = alienLfo;
 
     // -----------------------------------------------------------------------
+    // 3b. Seaplane Twin-Prop Bus + Water Spray Wake Noise
+    // -----------------------------------------------------------------------
+    const seaGain = ctx.createGain();
+    seaGain.gain.value = 0;
+    const seaFilter = ctx.createBiquadFilter();
+    seaFilter.type = 'lowpass';
+    seaFilter.frequency.value = 340;
+    seaFilter.Q.value = 1.1;
+    seaFilter.connect(seaGain);
+    seaGain.connect(master);
+
+    const seaOscA = ctx.createOscillator();
+    seaOscA.type = 'sawtooth';
+    seaOscA.frequency.value = 62;
+    const saG = ctx.createGain();
+    saG.gain.value = 0.28;
+    seaOscA.connect(saG);
+    saG.connect(seaFilter);
+    seaOscA.start();
+
+    const seaOscB = ctx.createOscillator();
+    seaOscB.type = 'triangle';
+    seaOscB.frequency.value = 62.9;
+    const sbG = ctx.createGain();
+    sbG.gain.value = 0.24;
+    seaOscB.connect(sbG);
+    sbG.connect(seaFilter);
+    seaOscB.start();
+
+    const spraySrc = ctx.createBufferSource();
+    spraySrc.buffer = buffer;
+    spraySrc.loop = true;
+    const sprayFilter = ctx.createBiquadFilter();
+    sprayFilter.type = 'bandpass';
+    sprayFilter.frequency.value = 820;
+    sprayFilter.Q.value = 0.5;
+    const seaSprayGain = ctx.createGain();
+    seaSprayGain.gain.value = 0;
+    spraySrc.connect(sprayFilter);
+    sprayFilter.connect(seaSprayGain);
+    seaSprayGain.connect(master);
+    spraySrc.start();
+
+    this.seaGain = seaGain;
+    this.seaOscA = seaOscA;
+    this.seaOscB = seaOscB;
+    this.seaFilter = seaFilter;
+    this.seaSprayGain = seaSprayGain;
+
+    // -----------------------------------------------------------------------
+    // 3c. Helicopter Rotor Blade-Slap + Turboshaft Whine Bus
+    // -----------------------------------------------------------------------
+    const heliGain = ctx.createGain();
+    heliGain.gain.value = 0;
+    heliGain.connect(master);
+
+    const heliNoise = ctx.createBufferSource();
+    heliNoise.buffer = buffer;
+    heliNoise.loop = true;
+    const heliSlapFilter = ctx.createBiquadFilter();
+    heliSlapFilter.type = 'lowpass';
+    heliSlapFilter.frequency.value = 240;
+    heliSlapFilter.Q.value = 2.2;
+    const heliSlapGain = ctx.createGain();
+    heliSlapGain.gain.value = 0.3;
+    heliNoise.connect(heliSlapFilter);
+    heliSlapFilter.connect(heliSlapGain);
+    heliSlapGain.connect(heliGain);
+    heliNoise.start();
+
+    const heliLfo = ctx.createOscillator();
+    heliLfo.type = 'sine';
+    heliLfo.frequency.value = 11.5;
+    const hlG = ctx.createGain();
+    hlG.gain.value = 0.22;
+    heliLfo.connect(hlG);
+    hlG.connect(heliSlapGain.gain);
+    heliLfo.start();
+
+    const heliWhineOsc = ctx.createOscillator();
+    heliWhineOsc.type = 'sine';
+    heliWhineOsc.frequency.value = 1280;
+    const hwG = ctx.createGain();
+    hwG.gain.value = 0.04;
+    heliWhineOsc.connect(hwG);
+    hwG.connect(heliGain);
+    heliWhineOsc.start();
+
+    this.heliGain = heliGain;
+    this.heliSlapFilter = heliSlapFilter;
+    this.heliSlapGain = heliSlapGain;
+    this.heliLfo = heliLfo;
+    this.heliWhineOsc = heliWhineOsc;
+
+    // -----------------------------------------------------------------------
+    // 3d. Heavy Bomber 4-Engine Deep Rumble Bus
+    // -----------------------------------------------------------------------
+    const bomberGain = ctx.createGain();
+    bomberGain.gain.value = 0;
+    const bomberRoarFilter = ctx.createBiquadFilter();
+    bomberRoarFilter.type = 'lowpass';
+    bomberRoarFilter.frequency.value = 260;
+    bomberRoarFilter.Q.value = 1.2;
+    bomberRoarFilter.connect(bomberGain);
+    bomberGain.connect(master);
+
+    const bomberOscA = ctx.createOscillator();
+    bomberOscA.type = 'sawtooth';
+    bomberOscA.frequency.value = 46;
+    const boAG = ctx.createGain();
+    boAG.gain.value = 0.24;
+    bomberOscA.connect(boAG);
+    boAG.connect(bomberRoarFilter);
+    bomberOscA.start();
+
+    const bomberOscB = ctx.createOscillator();
+    bomberOscB.type = 'sawtooth';
+    bomberOscB.frequency.value = 47.4;
+    const boBG = ctx.createGain();
+    boBG.gain.value = 0.22;
+    bomberOscB.connect(boBG);
+    boBG.connect(bomberRoarFilter);
+    bomberOscB.start();
+
+    const bomberSub = ctx.createOscillator();
+    bomberSub.type = 'sine';
+    bomberSub.frequency.value = 32;
+    const boSubG = ctx.createGain();
+    boSubG.gain.value = 0.36;
+    bomberSub.connect(boSubG);
+    boSubG.connect(bomberRoarFilter);
+    bomberSub.start();
+
+    const bomberNoise = ctx.createBufferSource();
+    bomberNoise.buffer = buffer;
+    bomberNoise.loop = true;
+    const bnG = ctx.createGain();
+    bnG.gain.value = 0.34;
+    bomberNoise.connect(bnG);
+    bnG.connect(bomberRoarFilter);
+    bomberNoise.start();
+
+    this.bomberGain = bomberGain;
+    this.bomberOscA = bomberOscA;
+    this.bomberOscB = bomberOscB;
+    this.bomberSub = bomberSub;
+    this.bomberRoarFilter = bomberRoarFilter;
+
+    // -----------------------------------------------------------------------
     // 4. Shared Wind Rush + Turbulence + Flap Actuator
     // -----------------------------------------------------------------------
     const windSrc = ctx.createBufferSource();
@@ -344,6 +514,37 @@ export class SoundEngine {
       this.alienShimmerOsc.frequency.setTargetAtTime(520 + physics.mach * 620 + gMod * 240, now, 0.07);
       this.alienShimmerGain.gain.setTargetAtTime(spool * (0.015 + thr * 0.045 + gMod * 0.03), now, 0.06);
       this.alienGain.gain.setTargetAtTime(active * spool * (0.18 + thr * 0.26) * (isCockpit ? 0.8 : 1.0), now, 0.06);
+    }
+
+    if (this.seaGain && this.seaOscA && this.seaOscB && this.seaFilter && this.seaSprayGain) {
+      const active = physics.aircraftId === 'seaplane' ? 1 : 0;
+      const baseHz = 44 + spool * 18 + thr * 52 * spool;
+      this.seaOscA.frequency.setTargetAtTime(baseHz, now, 0.06);
+      this.seaOscB.frequency.setTargetAtTime(baseHz * 1.015, now, 0.06);
+      this.seaFilter.frequency.setTargetAtTime((isCockpit ? 240 : 380) + thr * 520, now, 0.07);
+      this.seaGain.gain.setTargetAtTime(active * spool * (0.16 + thr * 0.28) * (isCockpit ? 0.8 : 1.0), now, 0.06);
+      const waterSpdNorm = active && physics.onWater ? Math.min(1, physics.airspeedMs / 36) : 0;
+      this.seaSprayGain.gain.setTargetAtTime(waterSpdNorm * 0.26, now, 0.08);
+    }
+
+    if (this.heliGain && this.heliSlapFilter && this.heliSlapGain && this.heliLfo && this.heliWhineOsc) {
+      const active = physics.aircraftId === 'heli' ? 1 : 0;
+      const load = 0.25 + thr * 0.75;
+      this.heliLfo.frequency.setTargetAtTime(8.5 + spool * 4.5 + thr * 5.0, now, 0.08);
+      this.heliSlapFilter.frequency.setTargetAtTime(160 + load * 260, now, 0.07);
+      this.heliSlapGain.gain.setTargetAtTime(0.20 + load * 0.24, now, 0.07);
+      this.heliWhineOsc.frequency.setTargetAtTime(1100 + spool * 320 + thr * 280, now, 0.08);
+      this.heliGain.gain.setTargetAtTime(active * spool * (0.28 + load * 0.22) * (isCockpit ? 0.78 : 1.0), now, 0.06);
+    }
+
+    if (this.bomberGain && this.bomberOscA && this.bomberOscB && this.bomberSub && this.bomberRoarFilter) {
+      const active = physics.aircraftId === 'bomber' ? 1 : 0;
+      const baseHz = 36 + spool * 10 + thr * 28 * spool;
+      this.bomberOscA.frequency.setTargetAtTime(baseHz, now, 0.09);
+      this.bomberOscB.frequency.setTargetAtTime(baseHz * 1.031, now, 0.09);
+      this.bomberSub.frequency.setTargetAtTime(baseHz * 0.65, now, 0.09);
+      this.bomberRoarFilter.frequency.setTargetAtTime(150 + thr * 340, now, 0.08);
+      this.bomberGain.gain.setTargetAtTime(active * spool * (0.24 + thr * 0.34) * (isCockpit ? 0.78 : 1.0), now, 0.08);
     }
 
     // Wind rush + audible cloud turbulence rumble
@@ -685,15 +886,80 @@ export class SoundEngine {
       g.gain.setValueAtTime(0.16, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
       osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.32);
+    } else if (weaponId === 'seaplane_cannon') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(70, now + 0.075);
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.085);
+    } else if (weaponId === 'heli_chaingun') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(98, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.07);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.08);
+    } else if (weaponId === 'bomber_flak') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(125, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.16);
+    } else if (weaponId === 'bomber_carpet' || weaponId === 'bomber_moab' || weaponId === 'seaplane_depth') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(weaponId === 'bomber_moab' ? 540 : 680, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.55);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.6);
     } else {
       // Rocket / Missile / Bomb / Singularity launch whoosh
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(weaponId === 'alien_singularity' ? 420 : 280, now);
+      osc.frequency.setValueAtTime(weaponId === 'alien_singularity' ? 420 : weaponId === 'heli_hellfire' ? 360 : 280, now);
       osc.frequency.exponentialRampToValueAtTime(weaponId === 'bush_napalm' ? 110 : 75, now + 0.32);
       g.gain.setValueAtTime(0.14, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
       osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.37);
     }
+  }
+
+  public playRingPass(combo: number): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const base = 523.25 * Math.pow(1.08, Math.min(8, combo));
+    [1, 1.25, 1.5].forEach((mult, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(base * mult, now + idx * 0.055);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.055);
+      g.gain.linearRampToValueAtTime(0.095, now + idx * 0.055 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.28);
+      osc.connect(g); g.connect(this.masterGain);
+      osc.start(now + idx * 0.055);
+      osc.stop(now + idx * 0.055 + 0.3);
+    });
+  }
+
+  public playCourseComplete(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, now + idx * 0.11);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.11);
+      g.gain.linearRampToValueAtTime(0.11, now + idx * 0.11 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.55);
+      osc.connect(g); g.connect(this.masterGain);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.58);
+    });
   }
 
   public playTargetLock(): void {

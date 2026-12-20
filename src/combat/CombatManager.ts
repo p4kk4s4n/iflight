@@ -87,6 +87,7 @@ export interface CombatCallbacks {
   onPlayerDamaged: (dmg: number, source: string) => void;
   onWaveCleared: (wave: number, bonusPts: number) => void;
   onTargetLockChanged: (lockedName: string | null) => void;
+  onBombBayOpen?: () => void;
 }
 
 const MAX_PROJECTILES = 180;
@@ -156,11 +157,16 @@ export class CombatManager {
     this.gameMode = mode;
     this.difficulty = diff;
 
-    if (mode === 'free') {
+    if (mode === 'free' || mode === 'course') {
       this.clearEnemies();
       this.wave = 0;
       this.waveCooldown = 0;
-      this.setBanner('FREE FLIGHT — Practice Targets Active', 2.4);
+      this.setBanner(
+        mode === 'course'
+          ? 'RING RACE — Fly Through Glowing Gates!'
+          : 'FREE FLIGHT — Practice Targets Active',
+        2.4
+      );
     } else if (changed || this.enemies.length === 0) {
       this.clearEnemies();
       this.world.resetAll();
@@ -406,12 +412,27 @@ export class CombatManager {
       return;
     }
 
-    const spreadOffsets = def.projectileCount === 3 ? [-3.5, 0, 3.5] : def.projectileCount === 2 ? [-2.6, 2.6] : [0];
-    for (const ox of spreadOffsets) {
+    if (physics.aircraftId === 'bomber') {
+      this.callbacks.onBombBayOpen?.();
+    }
+
+    const spreadOffsets =
+      def.projectileCount === 5
+        ? [-4.0, -2.0, 0, 2.0, 4.0]
+        : def.projectileCount === 4
+          ? [-3.8, -1.3, 1.3, 3.8]
+          : def.projectileCount === 3
+            ? [-3.5, 0, 3.5]
+            : def.projectileCount === 2
+              ? [-2.6, 2.6]
+              : [0];
+    for (let i = 0; i < spreadOffsets.length; i++) {
+      const ox = spreadOffsets[i];
+      const stagger = def.kind === 'bomb' && spreadOffsets.length > 2 ? (i - (spreadOffsets.length - 1) * 0.5) * 4.5 : 0;
       this.spawnProjectile({
-        wx: physics.position.x + fwd.x * 5 + right.x * ox,
-        wy: physics.position.y + fwd.y * 5 - 0.6,
-        wz: physics.position.z + fwd.z * 5 + right.z * ox,
+        wx: physics.position.x + fwd.x * (5 + stagger) + right.x * ox,
+        wy: physics.position.y + fwd.y * 5 - (physics.aircraftId === 'bomber' ? 1.8 : 0.6),
+        wz: physics.position.z + fwd.z * (5 + stagger) + right.z * ox,
         vx: fwd.x * def.speed + physics.velocity.x * 0.5 + right.x * ox * 2.5,
         vy: fwd.y * def.speed + physics.velocity.y * 0.5,
         vz: fwd.z * def.speed + physics.velocity.z * 0.5 + right.z * ox * 2.5,

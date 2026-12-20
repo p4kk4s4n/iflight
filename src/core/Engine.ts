@@ -8,6 +8,7 @@ import {
   QUALITY_CONFIGS,
   type AircraftId,
   type CameraMode,
+  type CourseCircuitId,
   type Difficulty,
   type FlightTelemetry,
   type GameMode,
@@ -22,6 +23,7 @@ import { AIRFIELDS, DEFAULT_SEED, ORIGIN_SHIFT_STEP } from '../world/Airfields';
 import { SkySystem } from '../world/SkySystem';
 import { ChunkManager } from '../world/ChunkManager';
 import { AirfieldBuilder, type HangarWaypoints } from '../world/AirfieldBuilder';
+import { ObstacleCourse } from '../world/ObstacleCourse';
 import { AirFauna } from '../world/AirFauna';
 import { FlightPhysics } from '../aircraft/FlightPhysics';
 import { AircraftMesh } from '../aircraft/AircraftMesh';
@@ -54,6 +56,7 @@ export class Engine {
   private readonly skySystem: SkySystem;
   private readonly chunkManager: ChunkManager;
   private readonly airfieldBuilder: AirfieldBuilder;
+  private readonly obstacleCourse: ObstacleCourse;
   private readonly airFauna: AirFauna;
   private readonly destructibleWorld: DestructibleWorld;
   private readonly combatManager: CombatManager;
@@ -176,6 +179,31 @@ export class Engine {
       onTargetLockChanged: (name) => {
         if (name) this.soundEngine.playTargetLock();
       },
+      onBombBayOpen: () => {
+        this.aircraftMesh.triggerBombBay();
+      },
+    });
+
+    this.obstacleCourse = new ObstacleCourse({
+      onRingPassed: (idx, total, combo, pts, isFinish) => {
+        this.progression.addPoints(pts);
+        this.soundEngine.playRingPass(combo);
+        this.combatManager.setBanner(
+          isFinish
+            ? `FINISH GATE! +${pts} PTS`
+            : `RING ${idx}/${total} · ${combo}x COMBO · +${pts} PTS`,
+          2.1
+        );
+      },
+      onCourseComplete: (name, elapsedSec, bonusPts) => {
+        this.progression.addPoints(bonusPts);
+        this.progression.recordCourseCompletion(elapsedSec);
+        this.soundEngine.playCourseComplete();
+        this.combatManager.setBanner(
+          `${name.toUpperCase()} CLEAR! ${elapsedSec.toFixed(1)}s · +${bonusPts} BONUS`,
+          4.5
+        );
+      },
     });
 
     this.coopManager = new CoopManager(
@@ -202,7 +230,17 @@ export class Engine {
 
     this.inputManager = new InputManager(canvas, {
       onFirstGesture: () => this.soundEngine.unlock(),
-      onFlapsCycle: () => { this.physics.cycleFlaps(); },
+      onFlapsCycle: () => {
+        if (this.physics.isHelicopter) {
+          this.physics.toggleAutoHover();
+          this.combatManager.setBanner(
+            this.physics.autoHover ? 'AUTO-HOVER ON' : 'AUTO-HOVER OFF',
+            1.6
+          );
+        } else {
+          this.physics.cycleFlaps();
+        }
+      },
       onCameraCycle: () => { this.cameraRig.cycleMode(); },
       onTimeOfDayCycle: () => {
         const next = this.skySystem.cycleTimeOfDay();
@@ -247,6 +285,7 @@ export class Engine {
     this.scene.add(this.skySystem.hemiLight);
     this.scene.add(this.chunkManager.root);
     this.scene.add(this.airfieldBuilder.root);
+    this.scene.add(this.obstacleCourse.root);
     this.scene.add(this.destructibleWorld.root);
     this.scene.add(this.combatManager.root);
     this.scene.add(this.coopManager.root);
@@ -268,6 +307,7 @@ export class Engine {
 
   public setTouchInput(patch: {
     pitch?: number;
+    pitchShift?: number;
     roll?: number;
     rudder?: number;
     throttle?: number;
@@ -312,13 +352,25 @@ export class Engine {
     this.coopManager.broadcastCombat('ping', `${this.settings.callsign}: ${msg}`);
   }
 
-  public setGameMode(mode: GameMode, diff?: Difficulty): void {
+  public setGameMode(mode: GameMode, diff?: Difficulty, circuit?: CourseCircuitId): void {
     const nextDiff = diff ?? this.settings.difficulty;
+    const nextCircuit = circuit ?? this.settings.courseCircuit;
     this.settings.gameMode = mode;
     this.settings.difficulty = nextDiff;
-    if (mode === 'survivor' && this.physics.onGround) {
-      this.spawnAtPreset('freeFlight');
+    this.settings.courseCircuit = nextCircuit;
+
+    if (mode === 'course') {
+      this.obstacleCourse.setActive(true, this.settings.seed, nextCircuit);
+      const sp = this.obstacleCourse.getStartSpawn();
+      this.physics.setCourseSpawn(sp.x, sp.y, sp.z, sp.yawDeg);
+      this.spawnAtPreset('courseStart');
+    } else {
+      this.obstacleCourse.setActive(false, this.settings.seed);
+      if (mode === 'survivor' && this.physics.onGround) {
+        this.spawnAtPreset('freeFlight');
+      }
     }
+
     this.combatManager.setModeAndDifficulty(
       mode,
       nextDiff,
@@ -352,8 +404,12 @@ export class Engine {
       this.aircraftMesh.applySkin(next.skinId);
     }
 
-    if (next.gameMode !== prev.gameMode || next.difficulty !== prev.difficulty) {
-      this.setGameMode(next.gameMode, next.difficulty);
+    if (
+      next.gameMode !== prev.gameMode ||
+      next.difficulty !== prev.difficulty ||
+      next.courseCircuit !== prev.courseCircuit
+    ) {
+      this.setGameMode(next.gameMode, next.difficulty, next.courseCircuit);
     }
 
     if (next.aiWingmenCount !== prev.aiWingmenCount) {
@@ -380,6 +436,9 @@ export class Engine {
       this.settings.seed = safeSeed;
       this.chunkManager.setSeed(safeSeed);
       this.destructibleWorld.rebuild(safeSeed);
+      if (this.obstacleCourse.active) {
+        this.obstacleCourse.buildCircuit(this.settings.courseCircuit, safeSeed);
+      }
       this.spawnAtPreset(this.physics.getCurrentPreset());
     }
 
@@ -405,6 +464,11 @@ export class Engine {
   public spawnAtPreset(preset: SpawnPreset): void {
     this.cancelHangarStorage();
     this.crashEffect.reset();
+    if (preset === 'courseStart' && this.obstacleCourse.active) {
+      this.obstacleCourse.resetRun();
+      const sp = this.obstacleCourse.getStartSpawn();
+      this.physics.setCourseSpawn(sp.x, sp.y, sp.z, sp.yawDeg);
+    }
     this.physics.resetToPreset(preset, this.settings.seed);
     this.inputManager.throttle = this.physics.throttle;
     this.recenterOriginIfNeeded(true);
@@ -432,7 +496,12 @@ export class Engine {
   }
 
   public cycleFlaps(): void {
-    this.physics.cycleFlaps();
+    if (this.physics.isHelicopter) {
+      this.physics.toggleAutoHover();
+      this.combatManager.setBanner(this.physics.autoHover ? 'AUTO-HOVER ON' : 'AUTO-HOVER OFF', 1.6);
+    } else {
+      this.physics.cycleFlaps();
+    }
     this.pushTelemetry();
   }
 
@@ -637,6 +706,20 @@ export class Engine {
       squadMarkers,
       combatBanner: this.combatManager.combatBanner,
       incomingWarning: this.combatManager.incomingWarning,
+      courseActive: this.obstacleCourse.active,
+      courseName: this.obstacleCourse.courseName,
+      courseRingIndex: this.obstacleCourse.currentIndex,
+      courseRingTotal: this.obstacleCourse.totalRings,
+      courseCombo: this.obstacleCourse.combo,
+      courseElapsedSec: this.obstacleCourse.elapsedSec,
+      courseNextRingMarker: this.obstacleCourse.getNextRingMarker(
+        this.camera,
+        this.physics.position.x,
+        this.physics.position.y,
+        this.physics.position.z,
+        this.originX,
+        this.originZ
+      ),
     });
   }
 
@@ -661,6 +744,7 @@ export class Engine {
 
     this.chunkManager.applyOriginShift(this.originX, this.originZ);
     this.airfieldBuilder.applyOriginShift(this.originX, this.originZ);
+    this.obstacleCourse.applyOriginShift(this.originX, this.originZ);
     this.destructibleWorld.applyOriginShift(this.originX, this.originZ);
   }
 
@@ -732,6 +816,7 @@ export class Engine {
     this.chunkManager.update(this.physics.position.x, this.physics.position.z);
 
     this.combatManager.update(dt, this.physics, this.originX, this.originZ, this.settings.seed);
+    this.obstacleCourse.update(dt, this.physics.position.x, this.physics.position.y, this.physics.position.z);
     this.coopManager.update(dt, this.physics, this.settings.skinId, this.originX, this.originZ);
 
     const hit = this.airFauna.update(
@@ -829,6 +914,7 @@ export class Engine {
     this.soundEngine.dispose();
     this.chunkManager.dispose();
     this.airfieldBuilder.dispose();
+    this.obstacleCourse.dispose();
     this.destructibleWorld.dispose();
     this.combatManager.dispose();
     this.coopManager.dispose();

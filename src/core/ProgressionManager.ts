@@ -2,7 +2,10 @@ import type { AircraftId, ProgressionState, SkinId } from '../types/sim';
 
 export const AIRCRAFT_COSTS: Record<AircraftId, number> = {
   bush: 0,
+  seaplane: 600,
+  heli: 950,
   fighter: 1200,
+  bomber: 1600,
   alien: 2800,
 };
 
@@ -20,9 +23,16 @@ export const SKIN_COSTS: Record<SkinId, number> = {
 export const WEAPON_COSTS: Record<string, number> = {
   bush_rockets: 0,
   bush_napalm: 400,
+  seaplane_torpedo: 0,
+  seaplane_depth: 450,
+  heli_hydra: 0,
+  heli_hellfire: 650,
   fighter_aim9: 0,
   fighter_cluster: 650,
   fighter_bunker: 850,
+  bomber_carpet: 0,
+  bomber_cruise: 750,
+  bomber_moab: 1100,
   alien_beam: 0,
   alien_arc: 900,
   alien_singularity: 1200,
@@ -36,9 +46,17 @@ function createDefaultState(): ProgressionState {
     totalEarned: 0,
     unlockedAircraft: ['bush'],
     unlockedSkins: ['standard'],
-    unlockedWeapons: ['bush_rockets', 'fighter_aim9', 'alien_beam'],
+    unlockedWeapons: [
+      'bush_rockets',
+      'seaplane_torpedo',
+      'heli_hydra',
+      'fighter_aim9',
+      'bomber_carpet',
+      'alien_beam',
+    ],
     bestSurvivorWave: 0,
     bestScore: 0,
+    bestCourseTimeSec: null,
     sandboxUnlockAll: false,
   };
 }
@@ -74,6 +92,10 @@ export class ProgressionManager {
           : def.unlockedWeapons,
         bestSurvivorWave: typeof parsed.bestSurvivorWave === 'number' ? parsed.bestSurvivorWave : 0,
         bestScore: typeof parsed.bestScore === 'number' ? parsed.bestScore : 0,
+        bestCourseTimeSec:
+          typeof parsed.bestCourseTimeSec === 'number' && Number.isFinite(parsed.bestCourseTimeSec)
+            ? parsed.bestCourseTimeSec
+            : null,
         sandboxUnlockAll: Boolean(parsed.sandboxUnlockAll),
       };
     } catch {
@@ -132,6 +154,14 @@ export class ProgressionManager {
       changed = true;
     }
     if (changed) this.emit();
+  }
+
+  public recordCourseCompletion(timeSec: number): void {
+    if (!Number.isFinite(timeSec) || timeSec <= 0) return;
+    if (this.state.bestCourseTimeSec === null || timeSec < this.state.bestCourseTimeSec) {
+      this.state.bestCourseTimeSec = Number(timeSec.toFixed(2));
+      this.emit();
+    }
   }
 
   public isAircraftUnlocked(id: AircraftId): boolean {

@@ -31,6 +31,13 @@ function applyDeadzone(val: number, dz = 0.08): number {
   return (Math.sign(val) * (Math.abs(val) - dz)) / (1 - dz);
 }
 
+function shapeTouchAxis(val: number): number {
+  const c = clamp(val, -1, 1);
+  const a = Math.abs(c);
+  if (a < 0.03) return 0;
+  return Math.sign(c) * (0.45 * a + 0.55 * Math.pow(a, 1.65));
+}
+
 export class InputManager {
   public throttle = 0.0;
   public mouseYokeX = 0; // -1..1
@@ -41,6 +48,7 @@ export class InputManager {
   private smoothRoll = 0;
   private smoothRudder = 0;
   private touchPitch = 0;
+  private touchPitchShift = 0;
   private touchRoll = 0;
   private touchRudder = 0;
   private touchActive = false;
@@ -75,6 +83,7 @@ export class InputManager {
 
   public setTouchInput(patch: {
     pitch?: number;
+    pitchShift?: number;
     roll?: number;
     rudder?: number;
     throttle?: number;
@@ -83,6 +92,7 @@ export class InputManager {
   }): void {
     if (patch.active !== undefined) this.touchActive = patch.active;
     if (patch.pitch !== undefined) this.touchPitch = clamp(patch.pitch, -1, 1);
+    if (patch.pitchShift !== undefined) this.touchPitchShift = clamp(patch.pitchShift, -1, 1);
     if (patch.roll !== undefined) this.touchRoll = clamp(patch.roll, -1, 1);
     if (patch.rudder !== undefined) this.touchRudder = clamp(patch.rudder, -1, 1);
     if (patch.throttle !== undefined) {
@@ -204,13 +214,13 @@ export class InputManager {
       this.callbacks.onPrimaryFire();
     }
 
-    // Merge virtual touch / gyro inputs
+    // Merge virtual touch / gyro inputs with precision curve
     if (this.touchActive && rawPitch === 0 && rawRoll === 0) {
-      rawPitch = this.touchPitch;
-      rawRoll = this.touchRoll;
+      rawPitch = clamp(shapeTouchAxis(this.touchPitch) + this.touchPitchShift * 0.92, -1, 1);
+      rawRoll = shapeTouchAxis(this.touchRoll);
     }
     if (rawRudder === 0 && Math.abs(this.touchRudder) > 0.01) {
-      rawRudder = this.touchRudder;
+      rawRudder = shapeTouchAxis(this.touchRudder);
     }
 
     // Optional Mouse Yoke Mode
@@ -252,9 +262,9 @@ export class InputManager {
       }
     }
 
-    // Smooth spring-return keyboard/control deflection
-    const rateIn = 10.5;
-    const rateReturn = 8.5;
+    // Tighter touch response vs. gentle spring-return keyboard feel
+    const rateIn = this.touchActive ? 18.0 : 10.5;
+    const rateReturn = this.touchActive ? 14.0 : 8.5;
     this.smoothPitch += (rawPitch - this.smoothPitch) * Math.min(1, dt * (rawPitch !== 0 ? rateIn : rateReturn));
     this.smoothRoll += (rawRoll - this.smoothRoll) * Math.min(1, dt * (rawRoll !== 0 ? rateIn : rateReturn));
     this.smoothRudder += (rawRudder - this.smoothRudder) * Math.min(1, dt * (rawRudder !== 0 ? rateIn : rateReturn));

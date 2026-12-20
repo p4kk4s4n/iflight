@@ -4,6 +4,7 @@ import {
   type AircraftId,
   type CameraMode,
   type CoopState,
+  type CourseCircuitId,
   type Difficulty,
   type GameMode,
   type MobileControlsMode,
@@ -22,6 +23,7 @@ import { SKIN_LIST } from '../aircraft/Skins';
 import { SECONDARY_WEAPONS } from '../combat/Weapons';
 import { AIRCRAFT_COSTS, SKIN_COSTS, WEAPON_COSTS } from '../core/ProgressionManager';
 import { MAX_PARTY_SIZE } from '../net/CoopProtocol';
+import { COURSE_CIRCUITS } from '../world/ObstacleCourse';
 import { SEED_PRESETS } from '../world/Airfields';
 
 interface SettingsBarProps {
@@ -146,17 +148,25 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
 
         <button
           type="button"
-          onClick={() =>
-            onUpdateSettings({ gameMode: settings.gameMode === 'free' ? 'survivor' : 'free' })
-          }
+          onClick={() => {
+            const next: GameMode =
+              settings.gameMode === 'free'
+                ? 'survivor'
+                : settings.gameMode === 'survivor'
+                  ? 'course'
+                  : 'free';
+            onUpdateSettings({ gameMode: next });
+          }}
           className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
             settings.gameMode === 'survivor'
               ? 'bg-red-500/30 border-red-400/70 text-red-100'
-              : 'bg-slate-800/45 border-slate-600/40 text-emerald-200 hover:bg-slate-700/60'
+              : settings.gameMode === 'course'
+                ? 'bg-emerald-500/35 border-emerald-300/80 text-emerald-50'
+                : 'bg-slate-800/45 border-slate-600/40 text-emerald-200 hover:bg-slate-700/60'
           }`}
-          title="Toggle Free Flight / Survivor Combat Mode"
+          title="Cycle Free Flight / Survivor / Ring Race Course"
         >
-          {settings.gameMode === 'survivor' ? 'SURV' : 'FREE'}
+          {settings.gameMode === 'survivor' ? 'SURV' : settings.gameMode === 'course' ? 'RACE' : 'FREE'}
         </button>
 
         <button
@@ -265,7 +275,10 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
             </div>
             <div className="flex justify-between hud-mono text-[9px] text-slate-400">
               <span>Best Wave: {progression.bestSurvivorWave}</span>
-              <span>Best Score: {progression.bestScore}</span>
+              <span>
+                Best Race:{' '}
+                {progression.bestCourseTimeSec !== null ? `${progression.bestCourseTimeSec.toFixed(1)}s` : '—'}
+              </span>
             </div>
             <label className="flex items-center justify-between cursor-pointer pt-1 border-t border-slate-700/50">
               <span className="text-[11px] text-amber-100 font-medium">Sandbox Unlock All</span>
@@ -411,27 +424,48 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
             </div>
           </section>
 
-          {/* Combat Mode, Difficulty & AI Wingmen */}
+          {/* Combat Mode, Ring Race Course, Difficulty & AI Wingmen */}
           <section className="space-y-2 border-t border-slate-600/40 pt-3">
-            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Combat &amp; Squad</h3>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['free', 'survivor'] as GameMode[]).map((gm) => (
+            <h3 className="hud-mono text-[10px] uppercase tracking-wider text-slate-400">Mode, Course &amp; Squad</h3>
+            <div className="grid grid-cols-3 gap-1">
+              {(['free', 'survivor', 'course'] as GameMode[]).map((gm) => (
                 <button
                   key={gm}
                   type="button"
                   onClick={() => onUpdateSettings({ gameMode: gm })}
-                  className={`py-1.5 rounded-lg border text-[11px] font-bold capitalize cursor-pointer ${
+                  className={`py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                     settings.gameMode === gm
                       ? gm === 'survivor'
                         ? 'bg-red-500/30 border-red-400/75 text-red-100'
-                        : 'bg-emerald-500/30 border-emerald-400/75 text-emerald-100'
+                        : gm === 'course'
+                          ? 'bg-emerald-500/35 border-emerald-300/80 text-emerald-50'
+                          : 'bg-cyan-500/25 border-cyan-400/70 text-cyan-100'
                       : 'bg-slate-900/50 border-slate-700/60 text-slate-300'
                   }`}
                 >
-                  {gm === 'free' ? 'Free Flight' : 'Survivor Waves'}
+                  {gm === 'free' ? 'Free Flight' : gm === 'survivor' ? 'Survivor' : 'Ring Race'}
                 </button>
               ))}
             </div>
+            {settings.gameMode === 'course' && (
+              <div className="grid grid-cols-3 gap-1">
+                {COURSE_CIRCUITS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ courseCircuit: c.id as CourseCircuitId })}
+                    className={`py-1 px-1 rounded-lg border text-[9px] font-bold cursor-pointer ${
+                      settings.courseCircuit === c.id
+                        ? 'bg-emerald-500/30 border-emerald-300 text-emerald-50'
+                        : 'bg-slate-900/50 border-slate-700/60 text-slate-300'
+                    }`}
+                    title={c.desc}
+                  >
+                    {c.name.split(' ')[0]} ({c.ringCount})
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-1.5">
               {(['rookie', 'veteran', 'ace'] as Difficulty[]).map((d) => (
                 <button
@@ -537,6 +571,13 @@ export const SettingsBar: React.FC<SettingsBarProps> = ({
                 className="px-2 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/35 text-[11px] text-amber-100 cursor-pointer"
               >
                 Highland Ridge 14
+              </button>
+              <button
+                type="button"
+                onClick={() => onSpawn('emeraldWater')}
+                className="col-span-2 px-2 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-300/45 text-[11px] font-semibold text-sky-100 cursor-pointer"
+              >
+                🌊 Emerald Fjord Waterway (Seaplane)
               </button>
             </div>
           </section>

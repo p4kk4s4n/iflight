@@ -69,13 +69,17 @@ describe('ProgressionManager', () => {
 
 describe('Weapons & Skins catalog', () => {
   it('provides unique primary and secondary weapons for every airframe', () => {
-    for (const id of ['bush', 'fighter', 'alien'] as const) {
+    for (const id of ['bush', 'seaplane', 'heli', 'fighter', 'bomber', 'alien'] as const) {
       expect(PRIMARY_WEAPONS[id].aircraftId).toBe(id);
       expect(SECONDARY_WEAPONS[id].length).toBeGreaterThanOrEqual(2);
       const fallback = getSecondaryWeapon(id, 'nonexistent');
       expect(fallback.id).toBe(SECONDARY_WEAPONS[id][0].id);
     }
     expect(getSecondaryWeapon('alien', 'alien_singularity').kind).toBe('singularity');
+    expect(getSecondaryWeapon('bomber', 'bomber_carpet').projectileCount).toBe(5);
+    expect(AIRCRAFT_COSTS.seaplane).toBe(600);
+    expect(AIRCRAFT_COSTS.heli).toBe(950);
+    expect(AIRCRAFT_COSTS.bomber).toBe(1600);
     expect(SKIN_LIST.length).toBe(8);
   });
 });

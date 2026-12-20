@@ -21,9 +21,11 @@ import type {
 import {
   AIRFIELDS,
   WATER_LEVEL,
+  WATER_RUNWAYS,
   getAirfieldById,
   getAirfieldDirection,
   getRunwaySurfaceAt,
+  getWaterRunwayAt,
 } from '../world/Airfields';
 import { sampleGroundSurface } from '../world/Noise';
 import { AIRCRAFT_PROFILES, type AircraftProfile } from './AircraftProfiles';
@@ -82,7 +84,10 @@ export class FlightPhysics {
   public plasmaAngle = 0;
 
   public onGround = true;
+  public onWater = false;
+  public autoHover = true;
   public surfaceType: SurfaceType = 'asphalt';
+  private courseSpawnOverride: { x: number; y: number; z: number; yawDeg: number } | null = null;
   public aoaDeg = 0;
   public airspeedMs = 0;
   public mach = 0;
@@ -233,8 +238,20 @@ export class FlightPhysics {
     this.inCloudDensity = clamp(density, 0, 1);
   }
 
+  public toggleAutoHover(): void {
+    this.autoHover = !this.autoHover;
+  }
+
+  public setCourseSpawn(x: number, y: number, z: number, yawDeg: number): void {
+    this.courseSpawnOverride = { x, y, z, yawDeg };
+  }
+
+  public get isHelicopter(): boolean {
+    return this.profile.flightModel === 'rotorcraft';
+  }
+
   public repairHull(): void {
-    this.hullIntegrity = 100;
+    this.hullIntegrity = this.profile.maxHullIntegrity;
     this.birdStrikeBanner = null;
     this.birdStrikeTimer = 0;
   }
@@ -306,7 +323,9 @@ export class FlightPhysics {
     this.prevMach = 0;
     this.gLoad = 1.0;
     this.brakes = 0;
-    this.hullIntegrity = 100;
+    this.hullIntegrity = p.maxHullIntegrity;
+    this.onWater = false;
+    this.autoHover = p.flightModel === 'rotorcraft';
     this.birdStrikeBanner = null;
     this.birdStrikeTimer = 0;
     this.inCloudDensity = 0;
@@ -406,6 +425,60 @@ export class FlightPhysics {
       this.surfaceType = 'gravel';
       this.airspeedMs = 0;
       this.altitudeAglM = 0;
+    } else if (preset === 'emeraldWater') {
+      const wr = WATER_RUNWAYS[0];
+      const rad = wr.headingDeg * DEG2RAD;
+      const startX = wr.cx - Math.sin(rad) * (wr.length * 0.36);
+      const startZ = wr.cz + Math.cos(rad) * (wr.length * 0.36);
+      this.position = { x: startX, y: WATER_LEVEL + p.gearRestHeight - 0.35, z: startZ };
+      this.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -rad);
+      this.engineState = 'running';
+      this.engineSpool = 1;
+      this.throttle = p.flightModel === 'rotorcraft' ? 0.50 : 0.08;
+      this.rpm = p.idleRpm + (p.maxRpm - p.idleRpm) * 0.25;
+      this.flapsStage = 1;
+      this.flapsAngleDeg = 15;
+      this.gearTarget = 0;
+      this.gearDeploy = 0;
+      this.onGround = p.canFloatOnWater;
+      this.onWater = p.canFloatOnWater;
+      this.surfaceType = 'water';
+      this.airspeedMs = 0;
+      this.altitudeAglM = p.canFloatOnWater ? 0 : 12;
+      if (!p.canFloatOnWater) {
+        this.position.y = WATER_LEVEL + (p.flightModel === 'rotorcraft' ? 18 : 110);
+        this.onGround = false;
+        this.onWater = false;
+        if (p.flightModel !== 'rotorcraft') {
+          const spdMs = p.approachSpeedKts / MS_TO_KTS;
+          this.velocity.set(0, 0, -spdMs).applyQuaternion(this.quaternion);
+          this.throttle = 0.65;
+          this.airspeedMs = spdMs;
+        }
+      }
+    } else if (preset === 'courseStart') {
+      const ov = this.courseSpawnOverride ?? { x: -450, y: 185, z: 0, yawDeg: 90 };
+      const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -ov.yawDeg * DEG2RAD);
+      this.position = { x: ov.x, y: ov.y, z: ov.z };
+      this.quaternion.copy(yaw);
+      const speedMs = p.flightModel === 'rotorcraft' ? 28 : (p.freeFlightSpeedKts / MS_TO_KTS) * 0.72;
+      this.velocity.set(0, 0, -speedMs).applyQuaternion(this.quaternion);
+      this.engineState = 'running';
+      this.engineSpool = 1;
+      this.throttle = p.flightModel === 'rotorcraft' ? 0.56 : 0.68;
+      this.rpm = p.idleRpm + (p.maxRpm - p.idleRpm) * this.throttle;
+      this.flapsStage = 0;
+      this.flapsAngleDeg = 0;
+      this.gearTarget = p.hasRetractableGear ? 0 : 1;
+      this.gearDeploy = this.gearTarget;
+      this.onGround = false;
+      this.onWater = false;
+      this.wasAirborne = true;
+      this.airborneDuration = 2.0;
+      this.airspeedMs = speedMs;
+      this.mach = speedMs / SPEED_OF_SOUND_MS;
+      this.prevMach = this.mach;
+      this.altitudeAglM = Math.max(0, ov.y - sampleGroundSurface(ov.x, ov.z, seed).height);
     } else {
       const { fx, fz } = getAirfieldDirection(ridge);
       const startX = ridge.cx - fx * (ridge.length * 0.5 - 48);
@@ -529,12 +602,17 @@ export class FlightPhysics {
           effectiveThrottle * (p.maxRpm - p.idleRpm) * this.engineSpool;
     this.rpm += (targetRpm - this.rpm) * Math.min(1, dt * 4.5);
 
-    if (this.aircraftId === 'bush') {
+    if (this.aircraftId === 'bush' || this.aircraftId === 'seaplane') {
       const propRpm = Math.max(this.rpm, this.airspeedMs * 5.0);
       this.propAngle = (this.propAngle + (propRpm / 60) * Math.PI * 2 * dt) % (Math.PI * 2);
     } else if (this.aircraftId === 'alien') {
       const spinRate = 1.8 * this.engineSpool + effectiveThrottle * 9.5 + Math.min(6, this.airspeedMs * 0.02);
       this.plasmaAngle = (this.plasmaAngle + spinRate * dt) % (Math.PI * 2);
+    }
+
+    if (p.flightModel === 'rotorcraft') {
+      this.stepHelicopter(dt, input, settings);
+      return;
     }
 
     // 2. Body-frame relative airspeed vector (includes live wind vector)
@@ -724,13 +802,13 @@ export class FlightPhysics {
     const kSpring = 26500 * massRatio;
     const cDamper = 5800 * massRatio;
     let wheelsTouching = 0;
+    let waterTouching = 0;
     let maxTouchImpactMs = 0;
     let activeSurface: SurfaceType = 'grass';
     let activeAirfieldId: string | null = null;
 
     for (let i = 0; i < p.gearPoints.length; i++) {
       const gp = p.gearPoints[i];
-      // Retracting gear shrinks effective contact clearance upward toward belly
       const gearOffset = p.hasRetractableGear ? (1 - this.gearDeploy) * 0.95 : 0;
       this.tmpArmWorld.set(gp.x, gp.y + gearOffset, gp.z).applyQuaternion(this.quaternion);
       const wx = this.position.x + this.tmpArmWorld.x;
@@ -742,8 +820,46 @@ export class FlightPhysics {
 
       if (pen > 0) {
         if (surf.surfaceType === 'water') {
-          this.triggerCrash('Water Splashdown', 'Water Splashdown', null, Math.abs(this.velocity.y) * MS_TO_FPM, 0);
-          return;
+          if (!p.canFloatOnWater) {
+            this.triggerCrash('Water Splashdown', 'Water Splashdown', null, Math.abs(this.velocity.y) * MS_TO_FPM, 0);
+            return;
+          }
+          const impactDown = Math.max(0, -this.velocity.y);
+          const upY = 1 - Math.abs(this.getRollDeg()) / 90;
+          if (impactDown > 11.5 || upY < 0.35) {
+            this.triggerCrash('Water Splashdown', 'Hard Water Impact', null, impactDown * MS_TO_FPM, 0);
+            return;
+          }
+          waterTouching++;
+          wheelsTouching++;
+          activeSurface = 'water';
+          const wr = getWaterRunwayAt(wx, wz);
+          if (wr) activeAirfieldId = wr.id;
+          const comp = clamp(pen, 0, 0.95);
+          this.gearCompression[i] = comp * 0.4;
+          const buoyF = Math.max(0, kSpring * 0.62 * comp - cDamper * 1.15 * this.velocity.y);
+          this.tmpForceWorld.y += buoyF;
+          if (impactDown > maxTouchImpactMs) maxTouchImpactMs = impactDown;
+
+          const hSpd = Math.hypot(this.velocity.x, this.velocity.z);
+          if (hSpd > 0.05) {
+            this.tmpFwd.set(0, 0, -1).applyQuaternion(this.quaternion);
+            this.tmpFwd.y = 0;
+            if (this.tmpFwd.lengthSq() > 0.001) this.tmpFwd.normalize();
+            this.tmpRight.set(-this.tmpFwd.z, 0, this.tmpFwd.x);
+            const vFwd = this.velocity.x * this.tmpFwd.x + this.velocity.z * this.tmpFwd.z;
+            const vLat = this.velocity.x * this.tmpRight.x + this.velocity.z * this.tmpRight.z;
+            const hydroDrag = 18 * massRatio * (1 + this.brakes * 9.0);
+            this.tmpForceWorld.x -= this.tmpFwd.x * vFwd * hydroDrag;
+            this.tmpForceWorld.z -= this.tmpFwd.z * vFwd * hydroDrag;
+            this.tmpForceWorld.x -= this.tmpRight.x * vLat * 950 * massRatio;
+            this.tmpForceWorld.z -= this.tmpRight.z * vLat * 950 * massRatio;
+          }
+          if (pen > 0.72 && this.velocity.y < 0) {
+            this.position.y += pen - 0.55;
+            this.velocity.y *= 0.25;
+          }
+          continue;
         }
 
         // Belly contact with retracted landing gear triggers Gear Collapse!
@@ -815,6 +931,7 @@ export class FlightPhysics {
 
     const prevOnGround = this.onGround;
     this.onGround = wheelsTouching > 0;
+    this.onWater = waterTouching > 0;
     this.surfaceType = activeSurface;
 
     if (this.onGround) {
@@ -838,6 +955,10 @@ export class FlightPhysics {
       const surf = sampleGroundSurface(wx, wz, settings.seed);
       if (wy < surf.height + 0.05) {
         if (surf.surfaceType === 'water') {
+          if (p.canFloatOnWater && rollAbs < 40 && Math.abs(this.velocity.y) < 10) {
+            this.onWater = true;
+            continue;
+          }
           this.triggerCrash('Water Splashdown', 'Water Splashdown', null, Math.abs(this.velocity.y) * MS_TO_FPM, 0);
           return;
         }
@@ -848,7 +969,7 @@ export class FlightPhysics {
       }
     }
 
-    if (this.position.y < WATER_LEVEL + 0.45) {
+    if (this.position.y < WATER_LEVEL + 0.45 && !p.canFloatOnWater) {
       this.triggerCrash('Water Splashdown', 'Water Splashdown', null, Math.abs(this.velocity.y) * MS_TO_FPM, 0);
       return;
     }
@@ -964,6 +1085,102 @@ export class FlightPhysics {
     }
   }
 
+  private stepHelicopter(dt: number, input: ControlInput, settings: SimSettings): void {
+    const p = this.profile;
+    const pitchIn = clamp(input.pitch, -1, 1);
+    const rollIn = clamp(input.roll, -1, 1);
+    const rudderIn = clamp(input.rudder, -1, 1);
+
+    this.isStalling = false;
+    this.gearWarning = false;
+    this.afterburnerActive = false;
+
+    const spool = this.engineState === 'running' ? this.engineSpool : this.engineSpool * 0.65;
+    // Collective maps 0.0 -> gentle autorotation/descent, 0.50 -> 1g neutral hover, 1.0 -> brisk climb
+    const collectiveAccelY = spool > 0.25 ? (this.throttle - 0.5) * 2.0 * 8.4 * spool : -G * 0.45;
+    const hoverSupport = spool > 0.25 ? G * clamp(spool * 1.15, 0, 1) : 0;
+
+    // Extract yaw, pitch, roll cleanly from quaternion
+    const eul = new THREE.Euler().setFromQuaternion(this.quaternion, 'YXZ');
+    const maxPitchRad = 26 * DEG2RAD;
+    const maxRollRad = 32 * DEG2RAD;
+
+    // Direct responsive yaw rotation around world Y (full 360° authority in stationary hover!)
+    const yawRate = -rudderIn * p.yawAuth * 0.95;
+    eul.y += yawRate * dt;
+
+    // Cyclic pitch/roll with spring-leveling stability for intuitive hover
+    const targetPitch = this.onGround ? 0 : pitchIn * maxPitchRad;
+    const targetRoll = this.onGround ? 0 : -rollIn * maxRollRad;
+    eul.x += (targetPitch - eul.x) * Math.min(1, dt * 6.5);
+    eul.z += (targetRoll - eul.z) * Math.min(1, dt * 6.5);
+    this.quaternion.setFromEuler(eul);
+
+    this.tmpFwd.set(0, 0, -1).applyQuaternion(this.quaternion);
+    const fwdFlat = new THREE.Vector3(this.tmpFwd.x, 0, this.tmpFwd.z);
+    if (fwdFlat.lengthSq() > 0.0001) fwdFlat.normalize();
+    const rightFlat = new THREE.Vector3(-fwdFlat.z, 0, fwdFlat.x);
+
+    const horizAccelMag = 24.0 * spool;
+    const fwdAccel = -eul.x * horizAccelMag * 1.65;
+    const latAccel = -eul.z * horizAccelMag * 1.35;
+
+    let ax = fwdFlat.x * fwdAccel + rightFlat.x * latAccel;
+    let az = fwdFlat.z * fwdAccel + rightFlat.z * latAccel;
+    let ay = hoverSupport + collectiveAccelY - G;
+
+    const stickNeutral = Math.abs(pitchIn) < 0.08 && Math.abs(rollIn) < 0.08;
+    const dragLin = this.autoHover && stickNeutral ? 2.4 : 0.42;
+    ax -= this.velocity.x * dragLin;
+    az -= this.velocity.z * dragLin;
+    ay -= this.velocity.y * (this.autoHover && Math.abs(this.throttle - 0.5) < 0.07 ? 2.6 : 0.85);
+
+    this.velocity.x += ax * dt;
+    this.velocity.y += ay * dt;
+    this.velocity.z += az * dt;
+
+    const spd = this.velocity.length();
+    if (spd > p.maxSpeedMs) this.velocity.multiplyScalar(p.maxSpeedMs / spd);
+
+    this.position.x += this.velocity.x * dt;
+    this.position.y += this.velocity.y * dt;
+    this.position.z += this.velocity.z * dt;
+
+    const surf = sampleGroundSurface(this.position.x, this.position.z, settings.seed);
+    const minY = surf.height + p.gearRestHeight - 0.14;
+    if (this.position.y <= minY) {
+      if (surf.surfaceType === 'water') {
+        this.triggerCrash('Water Splashdown', 'Water Splashdown', null, Math.abs(this.velocity.y) * MS_TO_FPM, 0);
+        return;
+      }
+      if (this.velocity.y < -12.5) {
+        this.triggerCrash('Terrain Impact', 'Hard Rotorcraft Impact', surf.airfieldId, Math.abs(this.velocity.y) * MS_TO_FPM, 0);
+        return;
+      }
+      this.position.y = minY;
+      this.velocity.y = Math.max(0, this.velocity.y);
+      this.velocity.x *= Math.max(0, 1 - dt * 5.0);
+      this.velocity.z *= Math.max(0, 1 - dt * 5.0);
+      this.onGround = true;
+      this.onWater = false;
+      this.surfaceType = surf.surfaceType;
+      this.altitudeAglM = 0;
+    } else {
+      this.onGround = false;
+      this.onWater = false;
+      this.altitudeAglM = Math.max(0, this.position.y - minY);
+    }
+
+    this.airspeedMs = Math.hypot(this.velocity.x - this.windX, this.velocity.y, this.velocity.z - this.windZ);
+    this.mach = this.airspeedMs / SPEED_OF_SOUND_MS;
+    this.vsiMs = this.velocity.y;
+    this.gLoad = clamp(1 + ay / G, -1.5, 3.5);
+    this.aoaDeg = 0;
+    this.terrainWarning = !this.onGround && this.altitudeAglM < 25 && this.velocity.y < -4;
+    this.flightPathXDeg = 0;
+    this.flightPathYDeg = 0;
+  }
+
   private getCenterlineOffset(): number {
     const rwy = getRunwaySurfaceAt(this.position.x, this.position.z);
     if (rwy) return Math.abs(rwy.cross);
@@ -1076,6 +1293,16 @@ export class FlightPhysics {
       squadMarkers: [],
       combatBanner: null,
       incomingWarning: false,
+      isHelicopter: this.isHelicopter,
+      autoHover: this.autoHover,
+      onWater: this.onWater,
+      courseActive: false,
+      courseName: '',
+      courseRingIndex: 0,
+      courseRingTotal: 0,
+      courseCombo: 0,
+      courseElapsedSec: 0,
+      courseNextRingMarker: null,
       engineState: this.engineState,
       engineSpoolPct: Math.round(this.engineSpool * 100),
       mach: Number(this.mach.toFixed(2)),

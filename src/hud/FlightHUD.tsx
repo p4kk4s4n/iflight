@@ -85,8 +85,11 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
   const isFighter = telemetry.aircraftId === 'fighter';
   const isAlien = telemetry.aircraftId === 'alien';
+  const isSeaplane = telemetry.aircraftId === 'seaplane';
+  const isHeli = telemetry.aircraftId === 'heli';
+  const isBomber = telemetry.aircraftId === 'bomber';
 
-  // Unique theme palette per aircraft
+  // Unique theme palette per aircraft (all 6!)
   const theme = isFighter
     ? {
         text: 'text-[#6dff9b]',
@@ -107,15 +110,45 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           bar: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-fuchsia-400',
           markerCol: 'bg-fuchsia-400 shadow-[0_0_10px_#e879f9]',
         }
-      : {
-          text: 'text-emerald-200',
-          accent: '#6ee7b7',
-          secondary: '#fbbf24',
-          border: 'border-emerald-400/45',
-          glass: 'hud-glass',
-          bar: 'bg-gradient-to-r from-emerald-400 to-amber-400',
-          markerCol: 'bg-amber-400 shadow-[0_0_8px_#fbbf24]',
-        };
+      : isSeaplane
+        ? {
+            text: 'text-sky-100',
+            accent: '#38bdf8',
+            secondary: '#fbbf24',
+            border: 'border-sky-300/45',
+            glass: 'bg-[#041824]/68 backdrop-blur-md border border-sky-400/35 shadow-[0_0_24px_rgba(14,165,233,0.16)]',
+            bar: 'bg-gradient-to-r from-cyan-400 to-sky-300',
+            markerCol: 'bg-sky-300 shadow-[0_0_8px_#38bdf8]',
+          }
+        : isHeli
+          ? {
+              text: 'text-lime-100',
+              accent: '#a3e635',
+              secondary: '#f59e0b',
+              border: 'border-lime-400/45',
+              glass: 'bg-[#0d1709]/68 backdrop-blur-md border border-lime-400/35 shadow-[0_0_24px_rgba(132,204,22,0.14)]',
+              bar: 'bg-gradient-to-r from-lime-400 to-emerald-400',
+              markerCol: 'bg-lime-400 shadow-[0_0_8px_#a3e635]',
+            }
+          : isBomber
+            ? {
+                text: 'text-amber-100',
+                accent: '#f59e0b',
+                secondary: '#fb923c',
+                border: 'border-amber-400/45',
+                glass: 'bg-[#1a1206]/68 backdrop-blur-md border border-amber-400/35 shadow-[0_0_24px_rgba(245,158,11,0.14)]',
+                bar: 'bg-gradient-to-r from-amber-500 to-orange-400',
+                markerCol: 'bg-amber-400 shadow-[0_0_8px_#f59e0b]',
+              }
+            : {
+                text: 'text-emerald-200',
+                accent: '#6ee7b7',
+                secondary: '#fbbf24',
+                border: 'border-emerald-400/45',
+                glass: 'hud-glass',
+                bar: 'bg-gradient-to-r from-emerald-400 to-amber-400',
+                markerCol: 'bg-amber-400 shadow-[0_0_8px_#fbbf24]',
+              };
 
   const ias = telemetry.airspeedKts;
   const alt = telemetry.altitudeMslFt;
@@ -298,11 +331,63 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             );
           })}
 
-          {/* Top-Left Compact Mode / Survivor / Points Chip */}
+          {/* Obstacle Course Next-Ring World Guide Marker */}
+          {telemetry.courseNextRingMarker && (
+            <div
+              className="fixed -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 z-10"
+              style={{
+                left: `${telemetry.courseNextRingMarker.xPct}%`,
+                top: `${telemetry.courseNextRingMarker.yPct}%`,
+              }}
+            >
+              {telemetry.courseNextRingMarker.onScreen ? (
+                <>
+                  <div
+                    className={`w-6 h-6 rounded-full border-2 ${
+                      telemetry.courseNextRingMarker.isFinish
+                        ? 'border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
+                        : 'border-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.9)]'
+                    }`}
+                  />
+                  <span className="hud-mono text-[9px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] whitespace-nowrap">
+                    {telemetry.courseNextRingMarker.isFinish ? 'FINISH' : `RING ${telemetry.courseNextRingMarker.index}`} · {telemetry.courseNextRingMarker.distanceKm.toFixed(2)}k
+                  </span>
+                </>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <div
+                    className={`w-0 h-0 border-y-[5px] border-y-transparent border-l-[10px] ${
+                      telemetry.courseNextRingMarker.isFinish ? 'border-l-amber-300' : 'border-l-emerald-300'
+                    }`}
+                    style={{ transform: `rotate(${telemetry.courseNextRingMarker.edgeAngleDeg}deg)` }}
+                  />
+                  <span className="hud-mono text-[9px] font-bold text-emerald-100 drop-shadow whitespace-nowrap">
+                    R{telemetry.courseNextRingMarker.index} {telemetry.courseNextRingMarker.distanceKm.toFixed(1)}k
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Top-Left Compact Mode / Survivor / Course / Points Chip */}
           <div className="absolute top-12 left-3 flex flex-wrap items-center gap-1.5 hud-mono text-[10px]">
             <div className={`${theme.glass} px-2 py-0.5 rounded-lg flex items-center gap-1.5`}>
               <span className="text-amber-300 font-bold">{telemetry.points.toLocaleString()} PTS</span>
             </div>
+            {telemetry.onWater && (
+              <div className="px-2 py-0.5 rounded-lg bg-sky-900/75 border border-sky-300/60 text-sky-100 font-bold">
+                WATER
+              </div>
+            )}
+            {telemetry.isHelicopter && (
+              <div className={`px-2 py-0.5 rounded-lg border font-bold ${
+                telemetry.autoHover
+                  ? 'bg-emerald-900/75 border-emerald-300/60 text-emerald-100'
+                  : 'bg-slate-900/70 border-slate-500/50 text-slate-300'
+              }`}>
+                {telemetry.autoHover ? 'HVR ON' : 'HVR OFF'}
+              </div>
+            )}
             {telemetry.gameMode === 'survivor' && (
               <div className="px-2 py-0.5 rounded-lg bg-red-950/75 border border-red-400/55 text-red-100 flex items-center gap-2 font-bold">
                 <span>W{telemetry.wave}</span>
@@ -310,6 +395,21 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 <span>{telemetry.waveEnemiesLeft} HOSTILES</span>
                 <span className="opacity-60">·</span>
                 <span className="text-amber-300">{telemetry.score}</span>
+              </div>
+            )}
+            {telemetry.courseActive && (
+              <div className="px-2 py-0.5 rounded-lg bg-emerald-950/80 border border-emerald-400/60 text-emerald-100 flex items-center gap-2 font-bold">
+                <span>
+                  RING {Math.min(telemetry.courseRingIndex + 1, telemetry.courseRingTotal)}/{telemetry.courseRingTotal}
+                </span>
+                <span className="opacity-60">·</span>
+                <span>{telemetry.courseElapsedSec.toFixed(1)}s</span>
+                {telemetry.courseCombo > 1 && (
+                  <>
+                    <span className="opacity-60">·</span>
+                    <span className="text-amber-300">{telemetry.courseCombo}x</span>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -698,7 +798,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             </button>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-slate-400">THR</span>
+              <span className="text-slate-400">{isHeli ? 'COLL' : 'THR'}</span>
               <div className="w-14 h-2 rounded-full bg-slate-800 overflow-hidden">
                 <div className={`h-full ${theme.bar}`} style={{ width: `${telemetry.throttlePct}%` }} />
               </div>
@@ -737,8 +837,10 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
             <span className="text-slate-600 hidden sm:inline">|</span>
             <div className="hidden sm:block">
-              <span className="text-slate-400">FLAPS </span>
-              <span className={telemetry.flapsDeg > 0 ? 'text-amber-300 font-bold' : ''}>{telemetry.flapsDeg}°</span>
+              <span className="text-slate-400">{isHeli ? 'HVR ' : 'FLAPS '}</span>
+              <span className={isHeli ? (telemetry.autoHover ? 'text-emerald-300 font-bold' : 'text-slate-400') : (telemetry.flapsDeg > 0 ? 'text-amber-300 font-bold' : '')}>
+                {isHeli ? (telemetry.autoHover ? 'ON' : 'OFF') : `${telemetry.flapsDeg}°`}
+              </span>
             </div>
 
             {telemetry.hullIntegrity < 100 && (

@@ -3,6 +3,7 @@ import {
   ALPINE_LAKE_CENTER,
   WATER_LEVEL,
   evaluateAirfieldBlend,
+  evaluateWaterwayCarve,
   getRunwaySurfaceAt,
 } from './Airfields';
 
@@ -226,8 +227,8 @@ export function sampleTerrain(wx: number, wz: number, seed: number): TerrainSamp
     Math.cos(wx * 0.00145) * 110 +
     fbm2D(wx * 0.0008, wz * 0.0008, seed + 2609, 2) * 140;
   const distHomeRiver = Math.abs(wz - homeRiverCenterZ);
-  const homeRiverMask = 1.0 - smoothstep(55, 195, distHomeRiver);
-  const homeRiverChannel = 1.0 - smoothstep(22, 86, distHomeRiver);
+  const homeRiverMask = 1.0 - smoothstep(95, 260, distHomeRiver);
+  const homeRiverChannel = 1.0 - smoothstep(48, 135, distHomeRiver);
 
   const procRiverMask = Math.max(
     smoothstep(0.84, 0.955, riverBandA),
@@ -271,6 +272,22 @@ export function sampleTerrain(wx: number, wz: number, seed: number): TerrainSamp
   if (lakeBedMask > 0.001) {
     const lakeBed = -14.5 + simplex2D(wx * 0.01, wz * 0.01, seed + 3109) * 1.8;
     height = height + (lakeBed - height) * lakeBedMask;
+  }
+
+  // -------------------------------------------------------------------------
+  // Carved Wide & Long Seaplane Waterways (Emerald Fjord, Silver River, Mirror Lake)
+  // -------------------------------------------------------------------------
+  const waterRunway = evaluateWaterwayCarve(wx, wz);
+  const wrBank = waterRunway.bankMask * (1 - blend.weight);
+  const wrBed = waterRunway.bedMask * (1 - blend.weight);
+  if (wrBank > 0.001) {
+    const shore = 9 + detail * 0.14;
+    height = height + (shore - height) * (wrBank * 0.90);
+    riverMask = Math.max(riverMask, wrBank);
+  }
+  if (wrBed > 0.001) {
+    const bed = -9.5 + simplex2D(wx * 0.009, wz * 0.009, seed + 3313) * 0.9;
+    height = height + (bed - height) * wrBed;
   }
 
   // Gentle approach clearance funnel trimming blocking high ridges

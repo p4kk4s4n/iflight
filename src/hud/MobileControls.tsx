@@ -3,6 +3,7 @@ import type { MobileControlsMode } from '../types/sim';
 
 interface TouchPatch {
   pitch?: number;
+  pitchShift?: number;
   roll?: number;
   rudder?: number;
   throttle?: number;
@@ -14,6 +15,8 @@ interface MobileControlsProps {
   mode: MobileControlsMode;
   tiltSteer: boolean;
   throttlePct: number;
+  isHelicopter: boolean;
+  autoHover: boolean;
   hasRetractableGear: boolean;
   gearTarget: 0 | 1;
   secondaryCooldownPct: number;
@@ -39,6 +42,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   mode,
   tiltSteer,
   throttlePct,
+  isHelicopter,
+  autoHover,
   hasRetractableGear,
   gearTarget,
   secondaryCooldownPct,
@@ -53,7 +58,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const [isTouch, setIsTouch] = useState(detectTouchDevice);
   const [stickOffset, setStickOffset] = useState({ x: 0, y: 0 });
   const [stickActive, setStickActive] = useState(false);
-  const [rudderVal, setRudderVal] = useState(0);
+  const [yawVal, setYawVal] = useState(0);
+  const [yawDragging, setYawDragging] = useState(false);
+  const [pitchShiftVal, setPitchShiftVal] = useState(0);
   const [firing, setFiring] = useState(false);
   const [localThrottle, setLocalThrottle] = useState(throttlePct);
   const [throttleDragging, setThrottleDragging] = useState(false);
@@ -61,8 +68,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const [gyroNeedsPrompt, setGyroNeedsPrompt] = useState(false);
 
   const stickRef = useRef<HTMLDivElement | null>(null);
+  const yawTrackRef = useRef<HTMLDivElement | null>(null);
   const throttleRef = useRef<HTMLDivElement | null>(null);
   const stickPointerId = useRef<number | null>(null);
+  const yawPointerId = useRef<number | null>(null);
   const throttlePointerId = useRef<number | null>(null);
 
   useEffect(() => {
@@ -77,14 +86,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   const visible = mode === 'on' || (mode === 'auto' && isTouch);
 
-  // Sync active flag to InputManager
   useEffect(() => {
     if (!visible) {
-      onTouchInput({ active: false, pitch: 0, roll: 0, rudder: 0, firingPrimary: false });
+      onTouchInput({ active: false, pitch: 0, pitchShift: 0, roll: 0, rudder: 0, firingPrimary: false });
     }
   }, [visible, onTouchInput]);
 
-  // Optional DeviceOrientationEvent tilt-to-steer
   useEffect(() => {
     if (!visible || !tiltSteer) {
       setGyroReady(false);
@@ -103,18 +110,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
     const onOrient = (ev: DeviceOrientationEvent) => {
       if (stickActive) return;
-      // Landscape-friendly gentle tilt mapping
-      const beta = ev.beta ?? 0;   // tilt left/right in landscape or front/back in portrait
+      const beta = ev.beta ?? 0;
       const gamma = ev.gamma ?? 0;
       const isLandscape = window.innerWidth >= window.innerHeight;
       const rawRoll = isLandscape ? beta : gamma;
       const rawPitch = isLandscape ? (gamma > 0 ? gamma - 45 : gamma + 45) : beta - 45;
-      const roll = Math.max(-1, Math.min(1, rawRoll / 30));
-      const pitch = Math.max(-1, Math.min(1, rawPitch / 28));
+      const roll = Math.max(-1, Math.min(1, rawRoll / 26));
+      const pitch = Math.max(-1, Math.min(1, rawPitch / 24));
       onTouchInput({
         active: true,
-        roll: Math.abs(roll) < 0.08 ? 0 : roll,
-        pitch: Math.abs(pitch) < 0.08 ? 0 : pitch,
+        roll: Math.abs(roll) < 0.06 ? 0 : roll,
+        pitch: Math.abs(pitch) < 0.06 ? 0 : pitch,
       });
     };
 
@@ -139,7 +145,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     }
   };
 
-  // Virtual Flight Stick handlers
+  // Virtual Flight Stick (tight pitch/roll)
   const updateStickFromClient = useCallback(
     (clientX: number, clientY: number) => {
       const el = stickRef.current;
@@ -187,7 +193,53 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     onTouchInput({ active: true, roll: 0, pitch: 0 });
   };
 
-  // Vertical Throttle Slider handlers
+  // Proportional Yaw Steering Slider (tight continuous -1..+1 yaw with spring return)
+  const updateYawFromClient = useCallback(
+    (clientX: number) => {
+      const el = yawTrackRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const norm = ((clientX - rect.left) / rect.width - 0.5) * 2.0;
+      const clamped = Math.max(-1, Math.min(1, norm));
+      setYawVal(clamped);
+      onTouchInput({ active: true, rudder: clamped });
+    },
+    [onTouchInput]
+  );
+
+  const onYawDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    yawPointerId.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setYawDragging(true);
+    updateYawFromClient(e.clientX);
+  };
+
+  const onYawMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (yawPointerId.current !== e.pointerId) return;
+    e.preventDefault();
+    updateYawFromClient(e.clientX);
+  };
+
+  const onYawUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (yawPointerId.current !== e.pointerId) return;
+    yawPointerId.current = null;
+    setYawDragging(false);
+    setYawVal(0);
+    onTouchInput({ active: true, rudder: 0 });
+  };
+
+  const setRudderTap = (val: number) => {
+    setYawVal(val);
+    onTouchInput({ active: true, rudder: val });
+  };
+
+  const setPitchShift = (val: number) => {
+    setPitchShiftVal(val);
+    onTouchInput({ active: true, pitchShift: val });
+  };
+
+  // Vertical Throttle / Collective Slider
   const updateThrottleFromClient = useCallback(
     (clientY: number) => {
       const el = throttleRef.current;
@@ -221,11 +273,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     setThrottleDragging(false);
   };
 
-  const setRudder = (val: number) => {
-    setRudderVal(val);
-    onTouchInput({ active: true, rudder: val });
-  };
-
   const setPrimaryFire = (down: boolean) => {
     setFiring(down);
     onTouchInput({ active: true, firingPrimary: down });
@@ -235,7 +282,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none touch-none">
-      {/* iOS Tilt-to-Steer permission prompt */}
       {tiltSteer && gyroNeedsPrompt && (
         <button
           type="button"
@@ -246,82 +292,145 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         </button>
       )}
 
-      {/* Left Side: Rudder Buttons + Virtual Flight Stick */}
-      <div className="pointer-events-auto fixed bottom-16 left-4 flex flex-col items-center gap-2.5">
-        <div className="flex items-center gap-2">
+      {/* Left Side: Proportional Yaw Slider + Stick + Dedicated Elevation Shift Micro-Pad */}
+      <div className="pointer-events-auto fixed bottom-16 left-3 sm:left-4 flex flex-col items-start gap-2">
+        {/* Proportional Yaw Track with Quick-Tap Rudder Paddles */}
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onPointerDown={(e) => { e.preventDefault(); setRudder(-1); }}
-            onPointerUp={() => setRudder(0)}
-            onPointerCancel={() => setRudder(0)}
-            onPointerLeave={() => { if (rudderVal === -1) setRudder(0); }}
-            className={`px-3 py-1.5 rounded-lg border hud-mono text-[11px] font-bold backdrop-blur-md transition-colors ${
-              rudderVal === -1
-                ? 'bg-emerald-500/45 border-emerald-300 text-white'
-                : 'bg-slate-950/45 border-slate-400/35 text-slate-200'
+            onPointerDown={(e) => { e.preventDefault(); setRudderTap(-1); }}
+            onPointerUp={() => setRudderTap(0)}
+            onPointerCancel={() => setRudderTap(0)}
+            onPointerLeave={() => { if (yawVal < -0.9) setRudderTap(0); }}
+            className={`w-8 h-8 rounded-lg border hud-mono text-xs font-black backdrop-blur-md ${
+              yawVal < -0.15
+                ? 'bg-emerald-500/50 border-emerald-300 text-white'
+                : 'bg-slate-950/50 border-slate-400/35 text-slate-200'
             }`}
+            aria-label="Yaw Left"
           >
-            &lt; Q
+            ◄
           </button>
-          <button
-            type="button"
-            onPointerDown={(e) => { e.preventDefault(); setRudder(1); }}
-            onPointerUp={() => setRudder(0)}
-            onPointerCancel={() => setRudder(0)}
-            onPointerLeave={() => { if (rudderVal === 1) setRudder(0); }}
-            className={`px-3 py-1.5 rounded-lg border hud-mono text-[11px] font-bold backdrop-blur-md transition-colors ${
-              rudderVal === 1
-                ? 'bg-emerald-500/45 border-emerald-300 text-white'
-                : 'bg-slate-950/45 border-slate-400/35 text-slate-200'
+
+          <div
+            ref={yawTrackRef}
+            onPointerDown={onYawDown}
+            onPointerMove={onYawMove}
+            onPointerUp={onYawUp}
+            onPointerCancel={onYawUp}
+            className={`relative w-28 h-8 rounded-lg border backdrop-blur-md touch-none flex items-center justify-center ${
+              yawDragging
+                ? 'bg-slate-900/65 border-emerald-300/80'
+                : 'bg-slate-950/45 border-slate-400/40'
             }`}
           >
-            E &gt;
+            <div className="absolute inset-y-1.5 left-1/2 w-px bg-white/30" />
+            <span className="hud-mono text-[8px] tracking-widest text-white/45 pointer-events-none">YAW</span>
+            <div
+              className={`absolute top-1 bottom-1 w-6 rounded-md border transition-colors ${
+                yawDragging ? 'bg-emerald-400/70 border-emerald-100' : 'bg-slate-200/30 border-white/60'
+              }`}
+              style={{ left: `calc(${(yawVal * 0.5 + 0.5) * 100}% - 12px)` }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onPointerDown={(e) => { e.preventDefault(); setRudderTap(1); }}
+            onPointerUp={() => setRudderTap(0)}
+            onPointerCancel={() => setRudderTap(0)}
+            onPointerLeave={() => { if (yawVal > 0.9) setRudderTap(0); }}
+            className={`w-8 h-8 rounded-lg border hud-mono text-xs font-black backdrop-blur-md ${
+              yawVal > 0.15
+                ? 'bg-emerald-500/50 border-emerald-300 text-white'
+                : 'bg-slate-950/50 border-slate-400/35 text-slate-200'
+            }`}
+            aria-label="Yaw Right"
+          >
+            ►
           </button>
         </div>
 
-        <div
-          ref={stickRef}
-          onPointerDown={onStickDown}
-          onPointerMove={onStickMove}
-          onPointerUp={onStickUp}
-          onPointerCancel={onStickUp}
-          className={`relative w-32 h-32 rounded-full border-2 backdrop-blur-md touch-none flex items-center justify-center transition-colors ${
-            stickActive
-              ? 'bg-slate-900/55 border-cyan-300/75'
-              : 'bg-slate-950/35 border-slate-300/35'
-          }`}
-        >
-          {/* Crosshair ticks */}
-          <div className="absolute w-full h-px bg-white/15" />
-          <div className="absolute h-full w-px bg-white/15" />
-          <span className="absolute top-1.5 text-[9px] hud-mono text-white/45">UP</span>
-          <span className="absolute bottom-1.5 text-[9px] hud-mono text-white/45">DN</span>
-          {/* Thumb knob */}
+        {/* Stick + Dedicated Pitch/Elevation Shift Buttons */}
+        <div className="flex items-center gap-2">
           <div
-            className={`w-12 h-12 rounded-full border-2 shadow-xl transition-colors ${
+            ref={stickRef}
+            onPointerDown={onStickDown}
+            onPointerMove={onStickMove}
+            onPointerUp={onStickUp}
+            onPointerCancel={onStickUp}
+            className={`relative w-32 h-32 rounded-full border-2 backdrop-blur-md touch-none flex items-center justify-center transition-colors ${
               stickActive
-                ? 'bg-cyan-400/50 border-cyan-200'
-                : 'bg-slate-200/25 border-white/60'
+                ? 'bg-slate-900/55 border-cyan-300/75'
+                : 'bg-slate-950/35 border-slate-300/35'
             }`}
-            style={{
-              transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
-            }}
-          />
+          >
+            <div className="absolute w-full h-px bg-white/15" />
+            <div className="absolute h-full w-px bg-white/15" />
+            <span className="absolute top-1.5 text-[9px] hud-mono text-white/45">UP</span>
+            <span className="absolute bottom-1.5 text-[9px] hud-mono text-white/45">DN</span>
+            <div
+              className={`w-12 h-12 rounded-full border-2 shadow-xl transition-colors ${
+                stickActive
+                  ? 'bg-cyan-400/50 border-cyan-200'
+                  : 'bg-slate-200/25 border-white/60'
+              }`}
+              style={{
+                transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`,
+              }}
+            />
+          </div>
+
+          {/* Pure Elevation Shift Micro-Pad (Climb / Dive without accidental roll!) */}
+          <div className="flex flex-col gap-1.5">
+            <button
+              type="button"
+              onPointerDown={(e) => { e.preventDefault(); setPitchShift(1); }}
+              onPointerUp={() => setPitchShift(0)}
+              onPointerCancel={() => setPitchShift(0)}
+              onPointerLeave={() => { if (pitchShiftVal > 0) setPitchShift(0); }}
+              className={`w-11 h-14 rounded-xl border backdrop-blur-md flex flex-col items-center justify-center hud-mono font-bold ${
+                pitchShiftVal > 0
+                  ? 'bg-cyan-500/55 border-cyan-200 text-white'
+                  : 'bg-slate-950/45 border-slate-400/35 text-cyan-100'
+              }`}
+            >
+              <span className="text-sm leading-none">▲</span>
+              <span className="text-[8px] mt-0.5">{isHelicopter ? 'FWD' : 'CLMB'}</span>
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => { e.preventDefault(); setPitchShift(-1); }}
+              onPointerUp={() => setPitchShift(0)}
+              onPointerCancel={() => setPitchShift(0)}
+              onPointerLeave={() => { if (pitchShiftVal < 0) setPitchShift(0); }}
+              className={`w-11 h-14 rounded-xl border backdrop-blur-md flex flex-col items-center justify-center hud-mono font-bold ${
+                pitchShiftVal < 0
+                  ? 'bg-amber-500/55 border-amber-200 text-white'
+                  : 'bg-slate-950/45 border-slate-400/35 text-amber-100'
+              }`}
+            >
+              <span className="text-[8px] mb-0.5">{isHelicopter ? 'AFT' : 'DIVE'}</span>
+              <span className="text-sm leading-none">▼</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Right Side: Action Buttons + Vertical Throttle Slider */}
-      <div className="pointer-events-auto fixed bottom-16 right-4 flex items-end gap-3">
-        {/* Combat & Flight Action Grid */}
+      {/* Right Side: Action Buttons + Vertical Throttle / Collective Slider */}
+      <div className="pointer-events-auto fixed bottom-16 right-3 sm:right-4 flex items-end gap-3">
         <div className="flex flex-col items-end gap-2">
-          {/* Small utility pills */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onCycleFlaps}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950/50 border border-slate-400/35 text-slate-100 hud-mono text-[10px] font-bold backdrop-blur-md active:bg-amber-500/40"
+              className={`px-2.5 py-1.5 rounded-lg border hud-mono text-[10px] font-bold backdrop-blur-md ${
+                isHelicopter && autoHover
+                  ? 'bg-emerald-500/40 border-emerald-300 text-emerald-50'
+                  : 'bg-slate-950/50 border-slate-400/35 text-slate-100 active:bg-amber-500/40'
+              }`}
             >
-              FLAP
+              {isHelicopter ? 'HVR' : 'FLAP'}
             </button>
             {hasRetractableGear && (
               <button
@@ -399,10 +508,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </div>
         </div>
 
-        {/* Vertical Throttle Slider */}
+        {/* Vertical Throttle / Helicopter Collective Slider */}
         <div className="flex flex-col items-center gap-1">
           <span className="hud-mono text-[10px] font-bold text-amber-200 drop-shadow">
-            {localThrottle > 80 ? 'AB' : `${localThrottle}%`}
+            {isHelicopter
+              ? `${localThrottle}%`
+              : localThrottle > 80
+                ? 'AB'
+                : `${localThrottle}%`}
           </span>
           <div
             ref={throttleRef}
@@ -412,24 +525,29 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             onPointerCancel={onThrottleUp}
             className="relative w-11 h-40 rounded-2xl bg-slate-950/45 border border-slate-300/40 backdrop-blur-md overflow-hidden touch-none"
           >
-            {/* AB Zone marker */}
-            <div className="absolute inset-x-0 top-0 h-[20%] bg-amber-500/18 border-b border-amber-300/45" />
-            {/* Fill bar */}
+            {isHelicopter ? (
+              <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-0.5 bg-emerald-300/85 z-10 flex items-center justify-center">
+                <span className="text-[7px] hud-mono bg-slate-950/80 px-1 text-emerald-200 rounded">HVR</span>
+              </div>
+            ) : (
+              <div className="absolute inset-x-0 top-0 h-[20%] bg-amber-500/18 border-b border-amber-300/45" />
+            )}
             <div
               className={`absolute inset-x-0 bottom-0 transition-none ${
-                localThrottle > 80
-                  ? 'bg-gradient-to-t from-emerald-500/65 via-amber-400/70 to-orange-500/80'
-                  : 'bg-gradient-to-t from-emerald-600/55 to-cyan-400/65'
+                isHelicopter
+                  ? 'bg-gradient-to-t from-emerald-700/55 via-emerald-400/60 to-cyan-300/70'
+                  : localThrottle > 80
+                    ? 'bg-gradient-to-t from-emerald-500/65 via-amber-400/70 to-orange-500/80'
+                    : 'bg-gradient-to-t from-emerald-600/55 to-cyan-400/65'
               }`}
               style={{ height: `${localThrottle}%` }}
             />
-            {/* Handle */}
             <div
               className="absolute inset-x-1 h-2.5 rounded-full bg-white/85 shadow-md -translate-y-1/2"
               style={{ bottom: `${Math.max(4, Math.min(96, localThrottle))}%` }}
             />
           </div>
-          <span className="hud-mono text-[9px] text-slate-300/75">THR</span>
+          <span className="hud-mono text-[9px] text-slate-300/75">{isHelicopter ? 'COLL' : 'THR'}</span>
         </div>
       </div>
     </div>

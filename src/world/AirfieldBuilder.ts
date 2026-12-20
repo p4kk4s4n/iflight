@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { AirfieldDef } from '../types/sim';
-import { AIRFIELDS, RUNWAY_SLAB_OFFSET, WATER_LEVEL } from './Airfields';
+import {
+  AIRFIELDS,
+  RUNWAY_SLAB_OFFSET,
+  WATER_LEVEL,
+  WATER_RUNWAYS,
+  type WaterRunwayDef,
+} from './Airfields';
 import { mulberry32 } from './Noise';
 
 interface PapiUnit {
@@ -262,6 +268,7 @@ function createHangarSignTexture(): THREE.CanvasTexture {
 export class AirfieldBuilder {
   public readonly root = new THREE.Group();
   private readonly entries: AirfieldGroupEntry[] = [];
+  private readonly waterEntries: { def: WaterRunwayDef; group: THREE.Group }[] = [];
   private readonly papis: PapiUnit[] = [];
   private readonly windsocks: WindsockUnit[] = [];
   private readonly towerBeacons: THREE.Group[] = [];
@@ -277,6 +284,65 @@ export class AirfieldBuilder {
       this.entries.push({ def, group });
       this.root.add(group);
     }
+    for (const wr of WATER_RUNWAYS) {
+      if (wr.id === 'EFJW') {
+        const wg = this.buildSeaplaneWaterway(wr);
+        this.waterEntries.push({ def: wr, group: wg });
+        this.root.add(wg);
+      }
+    }
+  }
+
+  private buildSeaplaneWaterway(def: WaterRunwayDef): THREE.Group {
+    const g = new THREE.Group();
+    const rad = (def.headingDeg * Math.PI) / 180;
+    g.position.set(def.cx, WATER_LEVEL, def.cz);
+    g.rotation.y = -rad;
+
+    const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 1.4, 0.25), toneMapped: false });
+    const dockMat = new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.88 });
+    const buoyGeo = new THREE.CylinderGeometry(0.95, 1.15, 1.8, 10);
+    const capGeo = new THREE.ConeGeometry(0.75, 1.0, 10);
+    const lampGeo = new THREE.SphereGeometry(0.32, 8, 6);
+    this.disposables.push(orangeMat, whiteMat, beaconMat, dockMat, buoyGeo, capGeo, lampGeo);
+
+    const halfLen = def.length * 0.5 - 120;
+    const halfWid = def.width * 0.34;
+    const step = 360;
+    for (let z = -halfLen; z <= halfLen; z += step) {
+      for (const side of [-1, 1]) {
+        const isEnd = Math.abs(z) >= halfLen - step * 0.5;
+        const body = new THREE.Mesh(buoyGeo, isEnd ? orangeMat : whiteMat);
+        body.position.set(side * halfWid, 0.55, z);
+        g.add(body);
+        const cap = new THREE.Mesh(capGeo, orangeMat);
+        cap.position.set(side * halfWid, 1.9, z);
+        g.add(cap);
+        if (isEnd) {
+          const lamp = new THREE.Mesh(lampGeo, beaconMat);
+          lamp.position.set(side * halfWid, 2.55, z);
+          g.add(lamp);
+        }
+      }
+    }
+
+    // Timber floating seaplane dock near the west end
+    const dockDeck = new THREE.Mesh(new THREE.BoxGeometry(10, 0.5, 42), dockMat);
+    dockDeck.position.set(-halfWid - 18, 0.65, halfLen - 180);
+    g.add(dockDeck);
+    this.disposables.push(dockDeck.geometry);
+    const shed = new THREE.Mesh(new THREE.BoxGeometry(7, 3.6, 12), whiteMat);
+    shed.position.set(-halfWid - 19, 2.7, halfLen - 185);
+    g.add(shed);
+    this.disposables.push(shed.geometry);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.5, 13), orangeMat);
+    roof.position.set(-halfWid - 19, 4.7, halfLen - 185);
+    g.add(roof);
+    this.disposables.push(roof.geometry);
+
+    return g;
   }
 
   private buildAirfield(def: AirfieldDef): THREE.Group {
@@ -852,6 +918,9 @@ export class AirfieldBuilder {
     this.originZ = originZ;
     for (const e of this.entries) {
       e.group.position.set(e.def.cx - originX, e.def.elevation, e.def.cz - originZ);
+    }
+    for (const we of this.waterEntries) {
+      we.group.position.set(we.def.cx - originX, WATER_LEVEL, we.def.cz - originZ);
     }
   }
 
